@@ -5,64 +5,230 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Rosetta</title>
 <style>
-:root{--bg:#fafafa;--fg:#111;--mut:#777;--line:#e5e5e5;--code:#f3f3f1;--acc:#2b5fd9}
-:root[data-theme=dark]{--bg:#0f0f10;--fg:#eee;--mut:#888;--line:#262626;--code:#17171a;--acc:#7aa2ff}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f0f10;--fg:#eee;--mut:#888;--line:#262626;--code:#17171a;--acc:#7aa2ff}}
-*{box-sizing:border-box}
-body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
-header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;z-index:5}
-.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
-h1{font-size:18px;margin:0}
-nav{display:flex;gap:8px;overflow-x:auto;margin-top:8px;scrollbar-width:none}
-nav a{white-space:nowrap;color:var(--mut);text-decoration:none;font-size:14px;padding:4px 10px;border:1px solid var(--line);border-radius:99px}
-main{max-width:1100px;margin:0 auto;padding:16px}
-section{margin:36px 0}
-.sec-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
-h2{font-size:22px;margin:0;flex:1 1 auto}
-.entry{border-top:1px solid var(--line);padding:14px 0;background:var(--bg)}
-.ehead{display:flex;align-items:center;gap:8px}
-.etitle{font-weight:600;flex:1}
-.note{color:var(--mut);font-size:14px;margin:4px 0 10px;white-space:pre-wrap}
-.row{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
-.panel{flex:0 0 min(88vw,520px);scroll-snap-align:start;background:var(--code);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);padding:6px 12px;border-bottom:1px solid var(--line)}
-pre{margin:0;padding:12px;overflow-x:auto;font:14px/1.5 ui-monospace,Menlo,monospace}
-.entries{min-height:8px}
-.drag{cursor:grab;color:var(--mut);padding:0 4px;user-select:none;touch-action:none;font-size:18px}
-.sortable-ghost{opacity:.4}
-button{font:inherit;font-size:14px;background:none;color:var(--acc);border:1px solid var(--line);border-radius:8px;padding:4px 10px;cursor:pointer}
-button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
-button.danger{color:#d33}
-input,textarea{width:100%;font:inherit;background:var(--code);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px;margin:4px 0 10px}
-textarea.code{font:14px/1.5 ui-monospace,Menlo,monospace}
-label{font-size:12px;color:var(--mut);text-transform:uppercase}
-.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.top-actions{margin:8px 0 0}
-dialog{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:12px;width:94%;max-width:720px;max-height:92vh;overflow:auto;padding:16px}
-dialog.small{max-width:340px}
-dialog::backdrop{background:rgba(0,0,0,.4)}
-.err{color:#d33;font-size:14px}
+/* ── Tokens ── */
+:root {
+  --bg:       #f5f5f4;
+  --surface:  #ffffff;
+  --border:   #e2e2e0;
+  --fg:       #1c1c1a;
+  --fg2:      #57574f;
+  --code-bg:  #f0efec;
+  --acc:      #3b5bdb;
+  --acc-fg:   #ffffff;
+  --danger:   #c0392b;
+  --shadow:   0 1px 3px rgba(0,0,0,.08);
+  --radius:   10px;
+  --mono:     ui-monospace, 'Cascadia Code', Menlo, monospace;
+}
+:root[data-theme=dark] {
+  --bg:       #141414;
+  --surface:  #1e1e1e;
+  --border:   #2e2e2e;
+  --fg:       #e8e8e6;
+  --fg2:      #8a8a82;
+  --code-bg:  #262626;
+  --acc:      #748ffc;
+  --acc-fg:   #0d0d0d;
+  --danger:   #e06c6c;
+  --shadow:   0 1px 4px rgba(0,0,0,.35);
+}
+@media (prefers-color-scheme:dark) {
+  :root:not([data-theme=light]) {
+    --bg:#141414;--surface:#1e1e1e;--border:#2e2e2e;
+    --fg:#e8e8e6;--fg2:#8a8a82;--code-bg:#262626;
+    --acc:#748ffc;--acc-fg:#0d0d0d;--danger:#e06c6c;
+    --shadow:0 1px 4px rgba(0,0,0,.35);
+  }
+}
+
+/* ── Reset ── */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{font:15px/1.6 system-ui,sans-serif;background:var(--bg);color:var(--fg);min-height:100vh;transition:background .2s,color .2s}
+
+/* ── Header ── */
+header{
+  position:sticky;top:0;z-index:10;
+  background:var(--surface);border-bottom:1px solid var(--border);
+  box-shadow:var(--shadow);
+  padding:0 16px;
+}
+.header-top{
+  display:flex;align-items:center;gap:10px;
+  height:52px;
+}
+.site-title{font-size:17px;font-weight:700;letter-spacing:-.3px;flex:1}
+.header-actions{display:flex;gap:6px;align-items:center}
+nav{
+  display:flex;gap:6px;overflow-x:auto;
+  padding:8px 0;scrollbar-width:none;
+}
+nav::-webkit-scrollbar{display:none}
+nav a{
+  white-space:nowrap;text-decoration:none;
+  font-size:13px;color:var(--fg2);
+  padding:3px 11px;border:1px solid var(--border);
+  border-radius:99px;transition:border-color .15s,color .15s;
+}
+nav a:hover{color:var(--acc);border-color:var(--acc)}
+
+/* ── Buttons ── */
+button{
+  font:inherit;font-size:13px;cursor:pointer;
+  border-radius:7px;padding:5px 12px;
+  border:1px solid var(--border);
+  background:var(--surface);color:var(--fg);
+  transition:opacity .15s,background .15s,color .15s,border-color .15s;
+  white-space:nowrap;
+}
+button:hover{opacity:.85}
+button.primary{background:var(--acc);color:var(--acc-fg);border-color:var(--acc)}
+button.ghost{border-color:transparent;background:transparent;color:var(--fg2);padding:4px 8px}
+button.ghost:hover{background:var(--border);color:var(--fg);opacity:1}
+button.danger-ghost{border-color:transparent;background:transparent;color:var(--danger);padding:4px 8px;font-size:13px}
+button.danger-ghost:hover{background:color-mix(in srgb,var(--danger) 10%,transparent);opacity:1}
+button.icon{padding:5px 9px;font-size:15px;line-height:1}
+
+/* ── Form controls ── */
+input,textarea,select{
+  font:inherit;width:100%;
+  background:var(--code-bg);color:var(--fg);
+  border:1px solid var(--border);border-radius:7px;
+  padding:7px 10px;
+  transition:border-color .15s;
+  resize:vertical;
+}
+input:focus,textarea:focus,select:focus{
+  outline:none;border-color:var(--acc);
+}
+textarea.code{font:13px/1.5 var(--mono);resize:vertical;min-height:80px}
+label{font-size:12px;color:var(--fg2);text-transform:uppercase;letter-spacing:.04em;display:block;margin-bottom:3px}
+
+/* ── Main layout ── */
+main{max-width:1060px;margin:0 auto;padding:20px 16px 48px}
+
+/* ── Section ── */
+.section{margin:40px 0}
+.section-head{
+  display:flex;align-items:center;gap:8px;
+  margin-bottom:12px;
+  flex-wrap:wrap;
+}
+.section-title{font-size:20px;font-weight:700;flex:1;letter-spacing:-.3px}
+.section-actions{display:flex;gap:4px;align-items:center}
+
+/* ── Entry card ── */
+.entry{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);margin:8px 0;
+  box-shadow:var(--shadow);
+  overflow:hidden;
+  transition:box-shadow .15s;
+}
+.entry:focus-within{box-shadow:0 0 0 2px var(--acc)}
+
+/* View mode */
+.entry-view{padding:14px 16px}
+.entry-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.entry-title-text{font-weight:600;font-size:15px;flex:1}
+.entry-note{font-size:13px;color:var(--fg2);margin:4px 0 10px;white-space:pre-wrap;line-height:1.5}
+.code-row{
+  display:flex;gap:10px;overflow-x:auto;
+  scroll-snap-type:x mandatory;
+  padding-bottom:4px;
+}
+.code-panel{
+  flex:0 0 min(85vw,480px);scroll-snap-align:start;
+  background:var(--code-bg);border:1px solid var(--border);
+  border-radius:8px;overflow:hidden;
+}
+.code-label{
+  font-size:11px;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--fg2);padding:5px 12px;border-bottom:1px solid var(--border);
+}
+pre{margin:0;padding:12px;overflow-x:auto;font:13px/1.5 var(--mono);tab-size:2}
+
+/* Inline edit mode */
+.entry-edit{padding:16px;display:flex;flex-direction:column;gap:10px}
+.edit-row{display:flex;flex-direction:column;gap:4px}
+.edit-code-grid{
+  display:grid;gap:10px;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+}
+.edit-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:4px}
+.edit-actions .spacer{flex:1}
+
+/* ── Empty state ── */
+.empty-note{font-size:13px;color:var(--fg2);padding:12px 0}
+
+/* ── New entry inline form ── */
+.new-entry-form{
+  background:var(--surface);border:1px dashed var(--border);
+  border-radius:var(--radius);padding:16px;margin:8px 0;
+  display:flex;flex-direction:column;gap:10px;
+}
+
+/* ── Admin bar ── */
+.admin-bar{margin-bottom:16px}
+
+/* ── Login dialog ── */
+dialog{
+  background:var(--surface);color:var(--fg);
+  border:1px solid var(--border);border-radius:14px;
+  padding:24px;width:94%;max-width:360px;
+  box-shadow:0 8px 32px rgba(0,0,0,.18);
+}
+dialog::backdrop{background:rgba(0,0,0,.45);backdrop-filter:blur(2px)}
+dialog h3{font-size:17px;font-weight:700;margin-bottom:16px}
+.dialog-row{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.dialog-actions{display:flex;gap:8px;margin-top:4px}
+.err{color:var(--danger);font-size:13px;margin-top:6px}
+
+/* ── Drag handle ── */
+.drag{cursor:grab;color:var(--fg2);padding:0 4px;user-select:none;touch-action:none;font-size:17px;opacity:.5}
+.drag:hover{opacity:1}
+.sortable-ghost{opacity:.35;background:var(--code-bg) !important}
+
+/* ── Responsive ── */
+@media(max-width:600px){
+  .edit-code-grid{grid-template-columns:1fr}
+  .code-panel{flex:0 0 min(92vw,480px)}
+  .section-actions button span{display:none}
+  .entry-head .edit-btn{font-size:12px;padding:3px 8px}
+}
+
+/* ── Smooth transitions ── */
+.entry{transition:box-shadow .15s,border-color .15s}
+nav a,.entry,button{transition-property:background,color,border-color,box-shadow,opacity;transition-duration:.15s}
 </style>
 </head>
 <body>
+
 <header>
-  <div class="top">
-    <h1>Rosetta</h1>
-    <div class="bar">
-      <button id="themeBtn" title="Toggle theme">☾</button>
+  <div class="header-top">
+    <span class="site-title">Rosetta</span>
+    <div class="header-actions">
+      <button class="icon ghost" id="themeBtn" title="Toggle theme">☾</button>
       <button id="authBtn">Sign in</button>
     </div>
   </div>
   <nav id="nav"></nav>
 </header>
-<main id="main"><p>Loading…</p></main>
 
-<dialog id="login" class="small">
+<main id="main"><p style="color:var(--fg2)">Loading…</p></main>
+
+<!-- Login dialog -->
+<dialog id="loginDlg">
   <form id="loginForm">
-    <h3 style="margin-top:0">Sign in</h3>
-    <input name="username" placeholder="Username" autocomplete="username" required>
-    <input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
-    <div class="bar">
+    <h3>Sign in</h3>
+    <div class="dialog-row">
+      <label>Username</label>
+      <input name="username" placeholder="Username" autocomplete="username" required>
+    </div>
+    <div class="dialog-row">
+      <label>Password</label>
+      <input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+    </div>
+    <div class="dialog-actions">
       <button class="primary" type="submit">Sign in</button>
       <button type="button" id="cancelLogin">Cancel</button>
     </div>
@@ -70,22 +236,16 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
   </form>
 </dialog>
 
-<dialog id="editor">
-  <div class="bar" style="margin-bottom:8px">
-    <h3 id="edTitle" style="margin:0;flex:1"></h3>
-    <button type="button" id="edClose">✕</button>
-  </div>
-  <div id="edBody"></div>
-</dialog>
-
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.3/Sortable.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-const LANGS = [['cpp', 'C++'], ['java', 'Java'], ['js', 'JavaScript'], ['python', 'Python'], ['go', 'Go']];
+const LANGS = [['cpp','C++'],['java','Java'],['js','JavaScript'],['python','Python'],['go','Go']];
+
 let token = localStorage.getItem('token') || '';
 let data = [];
 const isAdmin = () => !!token;
 
+/* ── Helper to build DOM elements ── */
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -94,114 +254,173 @@ function el(tag, props = {}, ...kids) {
     else if (k === 'class') n.className = v;
     else n[k] = v;
   }
-  for (const c of kids.flat()) if (c) n.append(c);
+  for (const c of kids.flat()) if (c != null && c !== false) n.append(c);
   return n;
 }
 
+/* ── API ── */
 async function call(method, url, body) {
   const r = await fetch('/api' + url, {
     method,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (r.status === 401 && token) { logout(); throw new Error('Session expired, please sign in again'); }
+  if (r.status === 401 && token) { logout(); throw new Error('Session expired'); }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
   return r.json();
 }
 
-async function load() {
-  data = await call('GET', '/sections');
-  render();
-}
+async function load() { data = await call('GET', '/sections'); render(); }
 
+/* ── Render ── */
 function render() {
   $('#authBtn').textContent = isAdmin() ? 'Sign out' : 'Sign in';
-  $('#nav').replaceChildren(...data.map(s => el('a', { href: '#s-' + s._id, textContent: s.title })));
+  $('#nav').replaceChildren(...data.map(s => el('a', { href: '#sec-' + s._id, textContent: s.title })));
   const nodes = [
-    isAdmin() && el('div', { class: 'bar top-actions' },
-      el('button', { class: 'primary', textContent: '+ New section', on: { click: newSection } })),
+    isAdmin() && el('div', { class: 'admin-bar' },
+      el('button', { class: 'primary', textContent: '+ New Section', on: { click: newSection } })),
     el('div', { id: 'sections' }, ...data.map(renderSection)),
-    !data.length && el('p', { class: 'note', textContent: 'No sections yet.' }),
+    !data.length && el('p', { style: 'color:var(--fg2)' }, 'No sections yet.'),
   ];
   $('#main').replaceChildren(...nodes.filter(Boolean));
   initSortable();
 }
 
+/* ── Section ── */
 function renderSection(s) {
-  return el('section', { id: 's-' + s._id, data: { id: s._id } },
-    el('div', { class: 'sec-head' },
-      isAdmin() && el('span', { class: 'drag sec-drag', title: 'Drag to reorder section', textContent: '⠿' }),
-      el('h2', { textContent: s.title }),
-      isAdmin() && el('div', { class: 'bar' },
-        el('button', { textContent: '+ Entry', on: { click: () => openEditor(s.slug, null) } }),
-        el('button', { textContent: 'Rename', on: { click: () => renameSection(s) } }),
-        el('button', { class: 'danger', textContent: 'Delete', on: { click: () => deleteSection(s) } }))),
-    el('div', { class: 'entries', data: { slug: s.slug } }, ...s.entries.map(card)),
-    !s.entries.length && el('p', { class: 'note', textContent: isAdmin() ? 'Empty. Add an entry.' : 'Coming soon.' })
+  const entriesContainer = el('div', { class: 'entries', data: { slug: s.slug } },
+    ...s.entries.map(e => entryCard(e, s.slug)));
+
+  if (!s.entries.length) {
+    entriesContainer.append(
+      el('p', { class: 'empty-note' }, isAdmin() ? 'No entries yet. Click "+ Entry" to add one.' : 'Coming soon.')
+    );
+  }
+
+  return el('section', { id: 'sec-' + s._id, data: { id: s._id } },
+    el('div', { class: 'section-head' },
+      isAdmin() && el('span', { class: 'drag sec-drag', title: 'Drag to reorder', textContent: '⠿' }),
+      el('h2', { class: 'section-title', textContent: s.title }),
+      isAdmin() && el('div', { class: 'section-actions' },
+        el('button', { class: 'ghost', textContent: '+ Entry', on: { click: () => addEntryInline(s, entriesContainer) } }),
+        el('button', { class: 'ghost', textContent: 'Rename', on: { click: () => renameSection(s) } }),
+        el('button', { class: 'danger-ghost', textContent: 'Delete', on: { click: () => deleteSection(s) } }))),
+    entriesContainer);
+}
+
+/* ── Entry card: view mode ── */
+function entryCard(e, slug) {
+  const wrap = el('div', { class: 'entry', data: { id: e._id } });
+  renderViewMode(wrap, e, slug);
+  return wrap;
+}
+
+function renderViewMode(wrap, e, slug) {
+  const filled = LANGS.filter(([k]) => e.code && e.code[k]);
+  wrap.innerHTML = '';
+  wrap.append(
+    el('div', { class: 'entry-view' },
+      el('div', { class: 'entry-head' },
+        isAdmin() && el('span', { class: 'drag', title: 'Drag to reorder', textContent: '⠿' }),
+        el('span', { class: 'entry-title-text', textContent: e.title || 'Untitled' }),
+        isAdmin() && el('button', { class: 'ghost edit-btn', textContent: 'Edit', on: { click: () => renderEditMode(wrap, e, slug) } })),
+      e.note && el('div', { class: 'entry-note', textContent: e.note }),
+      filled.length
+        ? el('div', { class: 'code-row' }, ...filled.map(([k, l]) => codePanel(l, e.code[k])))
+        : el('p', { class: 'empty-note' }, 'No code yet.')
+    )
   );
 }
 
-function card(e) {
-  const filled = LANGS.filter(([k]) => e.code[k]);
-  return el('div', { class: 'entry', data: { id: e._id } },
-    el('div', { class: 'ehead' },
-      isAdmin() && el('span', { class: 'drag', title: 'Drag to reorder', textContent: '⠿' }),
-      el('div', { class: 'etitle', textContent: e.title || 'Untitled' }),
-      isAdmin() && el('button', { textContent: 'Edit', on: { click: () => openEditor(e.section, e) } })),
-    e.note && el('div', { class: 'note', textContent: e.note }),
-    filled.length
-      ? el('div', { class: 'row' }, filled.map(([k, l]) => panel(l, e.code[k])))
-      : el('p', { class: 'note', textContent: 'No code yet.' })
-  );
-}
-
-function panel(label, code) {
-  return el('div', { class: 'panel' },
-    el('div', { class: 'lbl', textContent: label }),
+function codePanel(label, code) {
+  return el('div', { class: 'code-panel' },
+    el('div', { class: 'code-label', textContent: label }),
     el('pre', { textContent: code }));
 }
 
-function openEditor(slug, e) {
-  const f = {
-    title: el('input', { value: e ? e.title : '', placeholder: 'Title' }),
-    note: el('textarea', { rows: 2, value: e ? e.note : '', placeholder: 'Your notes' }),
-  };
-  const code = Object.fromEntries(LANGS.map(([k, l]) =>
-    [k, el('textarea', { class: 'code', rows: 4, value: e ? e.code[k] : '', placeholder: l + ' code' })]));
+/* ── Entry card: inline edit mode ── */
+function renderEditMode(wrap, e, slug) {
+  wrap.innerHTML = '';
 
-  const save = async () => {
-    const body = {
-      title: f.title.value.trim(),
-      note: f.note.value,
-      code: Object.fromEntries(LANGS.map(([k]) => [k, code[k].value])),
-    };
+  const fields = {
+    title: el('input', { value: e ? e.title : '', placeholder: 'Entry title…' }),
+    note:  el('textarea', { rows: 2, value: e ? e.note : '', placeholder: 'Notes…' }),
+  };
+  const codeFields = Object.fromEntries(
+    LANGS.map(([k, l]) => [k, el('textarea', { class: 'code', rows: 4, value: e && e.code ? e.code[k] || '' : '', placeholder: l + ' snippet…' })])
+  );
+
+  const saveBtn   = el('button', { class: 'primary', textContent: 'Save' });
+  const cancelBtn = el('button', { class: 'ghost',   textContent: 'Cancel' });
+  const deleteBtn = e ? el('button', { class: 'danger-ghost', textContent: 'Delete entry' }) : null;
+
+  async function save() {
+    saveBtn.textContent = 'Saving…'; saveBtn.disabled = true;
     try {
-      if (e) await call('PUT', '/entries/' + e._id, body);
-      else await call('POST', '/entries', { ...body, section: slug });
-      $('#editor').close();
-      await load();
-    } catch (err) { alert(err.message); }
-  };
+      const body = {
+        title: fields.title.value.trim(),
+        note: fields.note.value,
+        code: Object.fromEntries(LANGS.map(([k]) => [k, codeFields[k].value])),
+      };
+      if (e) {
+        const updated = await call('PUT', '/entries/' + e._id, body);
+        renderViewMode(wrap, updated, slug);
+      } else {
+        await call('POST', '/entries', { ...body, section: slug });
+        await load();
+      }
+    } catch (err) {
+      alert(err.message);
+      saveBtn.textContent = 'Save'; saveBtn.disabled = false;
+    }
+  }
 
-  const remove = async () => {
+  async function remove() {
     if (!confirm('Delete this entry?')) return;
-    await call('DELETE', '/entries/' + e._id);
-    $('#editor').close();
-    await load();
-  };
+    deleteBtn.textContent = 'Deleting…'; deleteBtn.disabled = true;
+    try {
+      await call('DELETE', '/entries/' + e._id);
+      wrap.remove();
+    } catch (err) { alert(err.message); deleteBtn.textContent = 'Delete entry'; deleteBtn.disabled = false; }
+  }
 
-  $('#edTitle').textContent = e ? 'Edit entry' : 'New entry';
-  $('#edBody').replaceChildren(
-    el('label', { textContent: 'Title' }), f.title,
-    el('label', { textContent: 'Notes' }), f.note,
-    ...LANGS.flatMap(([k, l]) => [el('label', { textContent: l }), code[k]]),
-    el('div', { class: 'bar' },
-      el('button', { class: 'primary', textContent: 'Save', on: { click: save } }),
-      e && el('button', { class: 'danger', textContent: 'Delete', on: { click: remove } })));
-  $('#editor').showModal();
-  f.title.focus();
+  saveBtn.onclick   = save;
+  cancelBtn.onclick = () => { if (e) renderViewMode(wrap, e, slug); else wrap.remove(); };
+  if (deleteBtn) deleteBtn.onclick = remove;
+
+  const codeGrid = el('div', { class: 'edit-code-grid' },
+    ...LANGS.flatMap(([k, l]) => [
+      el('div', { class: 'edit-row' }, el('label', {}, l), codeFields[k])
+    ])
+  );
+
+  wrap.append(
+    el('div', { class: 'entry-edit' },
+      el('div', { class: 'edit-row' }, el('label', {}, 'Title'), fields.title),
+      el('div', { class: 'edit-row' }, el('label', {}, 'Notes'), fields.note),
+      codeGrid,
+      el('div', { class: 'edit-actions' },
+        saveBtn,
+        cancelBtn,
+        el('span', { class: 'spacer' }),
+        deleteBtn))
+  );
+  fields.title.focus();
 }
 
+/* ── Add entry inline (new blank card) ── */
+function addEntryInline(s, container) {
+  // remove any existing "new" card
+  const existing = container.querySelector('[data-new]');
+  if (existing) existing.remove();
+
+  const wrap = el('div', { class: 'entry', data: { new: '1' } });
+  renderEditMode(wrap, null, s.slug);
+  container.prepend(wrap);
+  wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+/* ── Section CRUD ── */
 async function newSection() {
   const t = prompt('Section name?');
   if (!t || !t.trim()) return;
@@ -210,7 +429,7 @@ async function newSection() {
 }
 
 async function renameSection(s) {
-  const t = prompt('Section name', s.title);
+  const t = prompt('New name:', s.title);
   if (!t || !t.trim() || t.trim() === s.title) return;
   await call('PUT', '/sections/' + s._id, { title: t.trim() });
   await load();
@@ -222,34 +441,46 @@ async function deleteSection(s) {
   await load();
 }
 
+/* ── Sortable ── */
 function initSortable() {
   if (!isAdmin() || !window.Sortable) return;
-  Sortable.create($('#sections'), { handle: '.sec-drag', animation: 150, onEnd: saveOrder });
+  Sortable.create($('#sections'), { handle: '.sec-drag', animation: 160, onEnd: saveOrder });
   document.querySelectorAll('.entries').forEach(c =>
-    Sortable.create(c, { group: 'entries', handle: '.drag', animation: 150, onEnd: saveOrder }));
+    Sortable.create(c, { group: 'entries', handle: '.drag', animation: 160, onEnd: saveOrder }));
 }
 
 async function saveOrder() {
   const ids = [...document.querySelectorAll('#sections > section')].map(s => s.dataset.id);
   const items = [];
   document.querySelectorAll('.entries').forEach(c =>
-    [...c.children].forEach((n, i) => items.push({ id: n.dataset.id, section: c.dataset.slug, order: i })));
+    [...c.children].forEach((n, i) => n.dataset.id && items.push({ id: n.dataset.id, section: c.dataset.slug, order: i })));
   try {
     await call('PUT', '/sections/reorder', { ids });
     await call('PUT', '/entries/reorder', { items });
   } catch (err) { alert(err.message); }
-  await load();
 }
 
+/* ── Auth ── */
 function logout() {
-  token = '';
-  localStorage.removeItem('token');
-  render();
+  token = ''; localStorage.removeItem('token'); render();
 }
 
+$('#authBtn').onclick = () => isAdmin() ? logout() : $('#loginDlg').showModal();
+$('#cancelLogin').onclick = () => $('#loginDlg').close();
+$('#loginForm').onsubmit = async ev => {
+  ev.preventDefault();
+  $('#loginErr').textContent = '';
+  try {
+    const r = await call('POST', '/login', Object.fromEntries(new FormData(ev.target)));
+    token = r.token; localStorage.setItem('token', token);
+    ev.target.reset(); $('#loginDlg').close(); render();
+  } catch (err) { $('#loginErr').textContent = err.message; }
+};
+
+/* ── Theme ── */
 function currentTheme() {
   return document.documentElement.dataset.theme
-    || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
 }
 function applyTheme(t) {
   if (t) document.documentElement.dataset.theme = t;
@@ -260,24 +491,6 @@ $('#themeBtn').onclick = () => {
   const t = currentTheme() === 'dark' ? 'light' : 'dark';
   localStorage.setItem('theme', t);
   applyTheme(t);
-};
-
-$('#authBtn').onclick = () => isAdmin() ? logout() : $('#login').showModal();
-$('#cancelLogin').onclick = () => $('#login').close();
-$('#edClose').onclick = () => $('#editor').close();
-$('#loginForm').onsubmit = async ev => {
-  ev.preventDefault();
-  $('#loginErr').textContent = '';
-  try {
-    const r = await call('POST', '/login', Object.fromEntries(new FormData(ev.target)));
-    token = r.token;
-    localStorage.setItem('token', token);
-    ev.target.reset();
-    $('#login').close();
-    render();
-  } catch (err) {
-    $('#loginErr').textContent = err.message;
-  }
 };
 
 applyTheme(localStorage.getItem('theme'));
