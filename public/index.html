@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>C++ ⇄ JavaScript</title>
+<title>Rosetta</title>
 <style>
 :root{--bg:#fafafa;--fg:#111;--mut:#777;--line:#e5e5e5;--code:#f3f3f1;--acc:#2b5fd9}
-@media (prefers-color-scheme:dark){:root{--bg:#0f0f10;--fg:#eee;--mut:#888;--line:#262626;--code:#17171a;--acc:#7aa2ff}}
+:root[data-theme=dark]{--bg:#0f0f10;--fg:#eee;--mut:#888;--line:#262626;--code:#17171a;--acc:#7aa2ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f0f10;--fg:#eee;--mut:#888;--line:#262626;--code:#17171a;--acc:#7aa2ff}}
 *{box-sizing:border-box}
 body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
 header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;z-index:5}
@@ -15,34 +16,48 @@ h1{font-size:18px;margin:0}
 nav{display:flex;gap:8px;overflow-x:auto;margin-top:8px;scrollbar-width:none}
 nav a{white-space:nowrap;color:var(--mut);text-decoration:none;font-size:14px;padding:4px 10px;border:1px solid var(--line);border-radius:99px}
 main{max-width:1100px;margin:0 auto;padding:16px}
-section{margin:40px 0}
-h2{font-size:22px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
-.entry{border-top:1px solid var(--line);padding:16px 0}
-.etitle{font-weight:600}
+section{margin:36px 0}
+.sec-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+h2{font-size:22px;margin:0;flex:1 1 auto}
+.entry{border-top:1px solid var(--line);padding:14px 0;background:var(--bg)}
+.ehead{display:flex;align-items:center;gap:8px}
+.etitle{font-weight:600;flex:1}
 .note{color:var(--mut);font-size:14px;margin:4px 0 10px;white-space:pre-wrap}
 .row{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
-.panel{flex:0 0 min(90vw,520px);scroll-snap-align:start;background:var(--code);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.panel{flex:0 0 min(88vw,520px);scroll-snap-align:start;background:var(--code);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);padding:6px 12px;border-bottom:1px solid var(--line)}
 pre{margin:0;padding:12px;overflow-x:auto;font:14px/1.5 ui-monospace,Menlo,monospace}
+.entries{min-height:8px}
+.drag{cursor:grab;color:var(--mut);padding:0 4px;user-select:none;touch-action:none;font-size:18px}
+.sortable-ghost{opacity:.4}
 button{font:inherit;font-size:14px;background:none;color:var(--acc);border:1px solid var(--line);border-radius:8px;padding:4px 10px;cursor:pointer}
 button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+button.danger{color:#d33}
 input,textarea{width:100%;font:inherit;background:var(--code);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px;margin:4px 0 10px}
 textarea.code{font:14px/1.5 ui-monospace,Menlo,monospace}
 label{font-size:12px;color:var(--mut);text-transform:uppercase}
-.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-dialog{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:12px;max-width:340px;width:90%}
-dialog input{display:block}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.top-actions{margin:8px 0 0}
+dialog{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:12px;width:94%;max-width:720px;max-height:92vh;overflow:auto;padding:16px}
+dialog.small{max-width:340px}
+dialog::backdrop{background:rgba(0,0,0,.4)}
 .err{color:#d33;font-size:14px}
 </style>
 </head>
 <body>
 <header>
-  <div class="top"><h1>C++ ⇄ JavaScript</h1><button id="authBtn">Sign in</button></div>
+  <div class="top">
+    <h1>Rosetta</h1>
+    <div class="bar">
+      <button id="themeBtn" title="Toggle theme">☾</button>
+      <button id="authBtn">Sign in</button>
+    </div>
+  </div>
   <nav id="nav"></nav>
 </header>
 <main id="main"><p>Loading…</p></main>
 
-<dialog id="login">
+<dialog id="login" class="small">
   <form id="loginForm">
     <h3 style="margin-top:0">Sign in</h3>
     <input name="username" placeholder="Username" autocomplete="username" required>
@@ -55,9 +70,18 @@ dialog input{display:block}
   </form>
 </dialog>
 
+<dialog id="editor">
+  <div class="bar" style="margin-bottom:8px">
+    <h3 id="edTitle" style="margin:0;flex:1"></h3>
+    <button type="button" id="edClose">✕</button>
+  </div>
+  <div id="edBody"></div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.3/Sortable.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-const api = '/api';
+const LANGS = [['cpp', 'C++'], ['java', 'Java'], ['js', 'JavaScript'], ['python', 'Python'], ['go', 'Go']];
 let token = localStorage.getItem('token') || '';
 let data = [];
 const isAdmin = () => !!token;
@@ -66,6 +90,7 @@ function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'data') Object.assign(n.dataset, v);
     else if (k === 'class') n.className = v;
     else n[k] = v;
   }
@@ -74,7 +99,7 @@ function el(tag, props = {}, ...kids) {
 }
 
 async function call(method, url, body) {
-  const r = await fetch(api + url, {
+  const r = await fetch('/api' + url, {
     method,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     body: body ? JSON.stringify(body) : undefined,
@@ -91,30 +116,42 @@ async function load() {
 
 function render() {
   $('#authBtn').textContent = isAdmin() ? 'Sign out' : 'Sign in';
-  $('#nav').replaceChildren(...data.map(s => el('a', { href: '#' + s.slug, textContent: s.title })));
-  $('#main').replaceChildren(
-    ...data.map(renderSection),
-    isAdmin() && el('button', { textContent: '+ New section', on: { click: newSection } })
-  );
+  $('#nav').replaceChildren(...data.map(s => el('a', { href: '#s-' + s._id, textContent: s.title })));
+  const nodes = [
+    isAdmin() && el('div', { class: 'bar top-actions' },
+      el('button', { class: 'primary', textContent: '+ New section', on: { click: newSection } })),
+    el('div', { id: 'sections' }, ...data.map(renderSection)),
+    !data.length && el('p', { class: 'note', textContent: 'No sections yet.' }),
+  ];
+  $('#main').replaceChildren(...nodes.filter(Boolean));
+  initSortable();
 }
 
 function renderSection(s) {
-  return el('section', { id: s.slug },
-    el('h2', {},
-      el('span', { textContent: s.title }),
-      isAdmin() && el('button', { textContent: '+ Entry', on: { click: () => addEntry(s.slug) } })),
-    ...s.entries.map(e => e.editing ? editor(e) : card(e)),
+  return el('section', { id: 's-' + s._id, data: { id: s._id } },
+    el('div', { class: 'sec-head' },
+      isAdmin() && el('span', { class: 'drag sec-drag', title: 'Drag to reorder section', textContent: '⠿' }),
+      el('h2', { textContent: s.title }),
+      isAdmin() && el('div', { class: 'bar' },
+        el('button', { textContent: '+ Entry', on: { click: () => openEditor(s.slug, null) } }),
+        el('button', { textContent: 'Rename', on: { click: () => renameSection(s) } }),
+        el('button', { class: 'danger', textContent: 'Delete', on: { click: () => deleteSection(s) } }))),
+    el('div', { class: 'entries', data: { slug: s.slug } }, ...s.entries.map(card)),
     !s.entries.length && el('p', { class: 'note', textContent: isAdmin() ? 'Empty. Add an entry.' : 'Coming soon.' })
   );
 }
 
 function card(e) {
-  return el('div', { class: 'entry' },
-    el('div', { class: 'etitle', textContent: e.title }),
+  const filled = LANGS.filter(([k]) => e.code[k]);
+  return el('div', { class: 'entry', data: { id: e._id } },
+    el('div', { class: 'ehead' },
+      isAdmin() && el('span', { class: 'drag', title: 'Drag to reorder', textContent: '⠿' }),
+      el('div', { class: 'etitle', textContent: e.title || 'Untitled' }),
+      isAdmin() && el('button', { textContent: 'Edit', on: { click: () => openEditor(e.section, e) } })),
     e.note && el('div', { class: 'note', textContent: e.note }),
-    el('div', { class: 'row' }, panel('C++', e.cpp), panel('JavaScript', e.js)),
-    isAdmin() && el('div', { class: 'bar' },
-      el('button', { textContent: 'Edit', on: { click: () => { e.editing = true; render(); } } }))
+    filled.length
+      ? el('div', { class: 'row' }, filled.map(([k, l]) => panel(l, e.code[k])))
+      : el('p', { class: 'note', textContent: 'No code yet.' })
   );
 }
 
@@ -124,44 +161,83 @@ function panel(label, code) {
     el('pre', { textContent: code }));
 }
 
-function editor(e) {
+function openEditor(slug, e) {
   const f = {
-    title: el('input', { value: e.title, placeholder: 'Title' }),
-    cpp: el('textarea', { class: 'code', value: e.cpp, rows: 5, placeholder: 'C++' }),
-    js: el('textarea', { class: 'code', value: e.js, rows: 5, placeholder: 'JavaScript' }),
-    note: el('textarea', { value: e.note, rows: 2, placeholder: 'Your notes' }),
+    title: el('input', { value: e ? e.title : '', placeholder: 'Title' }),
+    note: el('textarea', { rows: 2, value: e ? e.note : '', placeholder: 'Your notes' }),
   };
+  const code = Object.fromEntries(LANGS.map(([k, l]) =>
+    [k, el('textarea', { class: 'code', rows: 4, value: e ? e.code[k] : '', placeholder: l + ' code' })]));
+
   const save = async () => {
-    const body = Object.fromEntries(Object.entries(f).map(([k, n]) => [k, n.value]));
-    await call('PUT', '/entries/' + e._id, body);
-    await load();
+    const body = {
+      title: f.title.value.trim(),
+      note: f.note.value,
+      code: Object.fromEntries(LANGS.map(([k]) => [k, code[k].value])),
+    };
+    try {
+      if (e) await call('PUT', '/entries/' + e._id, body);
+      else await call('POST', '/entries', { ...body, section: slug });
+      $('#editor').close();
+      await load();
+    } catch (err) { alert(err.message); }
   };
+
   const remove = async () => {
     if (!confirm('Delete this entry?')) return;
     await call('DELETE', '/entries/' + e._id);
+    $('#editor').close();
     await load();
   };
-  return el('div', { class: 'entry' },
+
+  $('#edTitle').textContent = e ? 'Edit entry' : 'New entry';
+  $('#edBody').replaceChildren(
     el('label', { textContent: 'Title' }), f.title,
-    el('label', { textContent: 'C++' }), f.cpp,
-    el('label', { textContent: 'JavaScript' }), f.js,
     el('label', { textContent: 'Notes' }), f.note,
+    ...LANGS.flatMap(([k, l]) => [el('label', { textContent: l }), code[k]]),
     el('div', { class: 'bar' },
       el('button', { class: 'primary', textContent: 'Save', on: { click: save } }),
-      el('button', { textContent: 'Cancel', on: { click: () => { e.editing = false; render(); } } }),
-      el('button', { textContent: 'Delete', on: { click: remove } })));
-}
-
-async function addEntry(slug) {
-  await call('POST', '/entries', { section: slug, title: 'New entry', cpp: '', js: '', note: '' });
-  await load();
+      e && el('button', { class: 'danger', textContent: 'Delete', on: { click: remove } })));
+  $('#editor').showModal();
+  f.title.focus();
 }
 
 async function newSection() {
-  const title = prompt('Section title?');
-  if (!title) return;
-  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'section-' + Date.now();
-  await call('POST', '/sections', { slug, title, order: data.length });
+  const t = prompt('Section name?');
+  if (!t || !t.trim()) return;
+  await call('POST', '/sections', { title: t.trim() });
+  await load();
+}
+
+async function renameSection(s) {
+  const t = prompt('Section name', s.title);
+  if (!t || !t.trim() || t.trim() === s.title) return;
+  await call('PUT', '/sections/' + s._id, { title: t.trim() });
+  await load();
+}
+
+async function deleteSection(s) {
+  if (!confirm(`Delete "${s.title}" and all its entries?`)) return;
+  await call('DELETE', '/sections/' + s._id);
+  await load();
+}
+
+function initSortable() {
+  if (!isAdmin() || !window.Sortable) return;
+  Sortable.create($('#sections'), { handle: '.sec-drag', animation: 150, onEnd: saveOrder });
+  document.querySelectorAll('.entries').forEach(c =>
+    Sortable.create(c, { group: 'entries', handle: '.drag', animation: 150, onEnd: saveOrder }));
+}
+
+async function saveOrder() {
+  const ids = [...document.querySelectorAll('#sections > section')].map(s => s.dataset.id);
+  const items = [];
+  document.querySelectorAll('.entries').forEach(c =>
+    [...c.children].forEach((n, i) => items.push({ id: n.dataset.id, section: c.dataset.slug, order: i })));
+  try {
+    await call('PUT', '/sections/reorder', { ids });
+    await call('PUT', '/entries/reorder', { items });
+  } catch (err) { alert(err.message); }
   await load();
 }
 
@@ -171,8 +247,24 @@ function logout() {
   render();
 }
 
+function currentTheme() {
+  return document.documentElement.dataset.theme
+    || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+}
+function applyTheme(t) {
+  if (t) document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  $('#themeBtn').textContent = currentTheme() === 'dark' ? '☀' : '☾';
+}
+$('#themeBtn').onclick = () => {
+  const t = currentTheme() === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('theme', t);
+  applyTheme(t);
+};
+
 $('#authBtn').onclick = () => isAdmin() ? logout() : $('#login').showModal();
 $('#cancelLogin').onclick = () => $('#login').close();
+$('#edClose').onclick = () => $('#editor').close();
 $('#loginForm').onsubmit = async ev => {
   ev.preventDefault();
   $('#loginErr').textContent = '';
@@ -188,6 +280,7 @@ $('#loginForm').onsubmit = async ev => {
   }
 };
 
+applyTheme(localStorage.getItem('theme'));
 load().catch(err => { $('#main').textContent = 'Could not load: ' + err.message; });
 </script>
 </body>

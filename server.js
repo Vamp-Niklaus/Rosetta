@@ -5,22 +5,23 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const path = require('path');
 
+const LANGS = ['cpp', 'java', 'js', 'python', 'go'];
+
 const app = express();
-app.use(express.json({ limit: '200kb' }));
+app.use(express.json({ limit: '300kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const Section = mongoose.model('Section', new mongoose.Schema({
   slug: { type: String, unique: true, required: true },
-  title: { type: String, required: true },
+  title: { type: String, required: true, trim: true, maxlength: 120 },
   order: { type: Number, default: 0 },
 }));
 
 const Entry = mongoose.model('Entry', new mongoose.Schema({
   section: { type: String, required: true, index: true },
-  title: { type: String, default: '' },
-  cpp: { type: String, default: '' },
-  js: { type: String, default: '' },
-  note: { type: String, default: '' },
+  title: { type: String, default: '', trim: true, maxlength: 200 },
+  note: { type: String, default: '', maxlength: 5000 },
+  code: Object.fromEntries(LANGS.map(k => [k, { type: String, default: '' }])),
   order: { type: Number, default: 0 },
 }, { timestamps: true }));
 
@@ -46,6 +47,25 @@ function pick(obj, keys) {
   return out;
 }
 
+// Keep only known languages, as strings.
+function cleanCode(c = {}) {
+  return Object.fromEntries(LANGS.map(k => [k, typeof c[k] === 'string' ? c[k].slice(0, 20000) : '']));
+}
+
+// Older entries stored cpp/js at the top level; this maps them into code.
+function present(e) {
+  const c = e.code || {};
+  return { ...e, code: Object.fromEntries(LANGS.map(k => [k, c[k] ?? e[k] ?? ''])) };
+}
+
+const slugify = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'section';
+async function uniqueSlug(title) {
+  const base = slugify(title);
+  let slug = base, n = 2;
+  while (await Section.exists({ slug })) slug = `${base}-${n++}`;
+  return slug;
+}
+
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, db: mongoose.connection.readyState === 1 });
 });
@@ -57,8 +77,7 @@ app.post('/api/login', (req, res) => {
   const { username = '', password = '' } = req.body || {};
   const ok = safeEq(username, process.env.ADMIN_USER) && safeEq(password, process.env.ADMIN_PASSWORD);
   if (!ok) return res.status(401).json({ error: 'Wrong username or password' });
-  const token = jwt.sign({ sub: username }, process.env.JWT_SECRET, { expiresIn: '7d' });
-  res.json({ token });
+  res.json({ token: jwt.sign({ sub: username }, process.env.JWT_SECRET, { expiresIn: '7d' }) });
 });
 
 app.get('/api/sections', async (req, res) => {
@@ -66,23 +85,72 @@ app.get('/api/sections', async (req, res) => {
     Section.find().sort({ order: 1 }).lean(),
     Entry.find().sort({ order: 1, createdAt: 1 }).lean(),
   ]);
-  res.json(sections.map(s => ({ ...s, entries: entries.filter(e => e.section === s.slug) })));
+  res.json(sections.map(s => ({
+    ...s,
+    entries: entries.filter(e => e.section === s.slug).map(present),
+  })));
+});
+
+// Reorder routes must come before the /:id routes.
+app.put('/api/sections/reorder', auth, async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  if (ids.length) {
+    await Section.bulkWrite(ids.map((id, i) => ({ updateOne: { filter: { _id: id }, update: { $set: { order: i } } } })));
+  }
+  res.json({ ok: true });
+});
+
+app.put('/api/entries/reorder', auth, async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (items.length) {
+    await Entry.bulkWrite(items.map(({ id, section, order }) => ({
+      updateOne: { filter: { _id: id }, update: { $set: { section, order } } },
+    })));
+  }
+  res.json({ ok: true });
 });
 
 app.post('/api/sections', auth, async (req, res) => {
-  const s = await Section.create(pick(req.body, ['slug', 'title', 'order']));
-  res.status(201).json(s);
+  const title = String(req.body?.title || '').trim();
+  if (!title) return res.status(400).json({ error: 'Title is required' });
+  const slug = await uniqueSlug(title);
+  const order = await Section.countDocuments();
+  res.status(201).json(await Section.create({ slug, title, order }));
+});
+
+app.put('/api/sections/:id', auth, async (req, res) => {
+  const s = await Section.findByIdAndUpdate(req.params.id, pick(req.body || {}, ['title']), { new: true, runValidators: true });
+  if (!s) return res.status(404).json({ error: 'Section not found' });
+  res.json(s);
+});
+
+app.delete('/api/sections/:id', auth, async (req, res) => {
+  const s = await Section.findByIdAndDelete(req.params.id);
+  if (!s) return res.status(404).json({ error: 'Section not found' });
+  await Entry.deleteMany({ section: s.slug });
+  res.json({ ok: true });
 });
 
 app.post('/api/entries', auth, async (req, res) => {
-  const e = await Entry.create(pick(req.body, ['section', 'title', 'cpp', 'js', 'note', 'order']));
-  res.status(201).json(e);
+  const b = req.body || {};
+  const order = await Entry.countDocuments({ section: b.section });
+  const e = await Entry.create({
+    section: b.section,
+    title: b.title || '',
+    note: b.note || '',
+    code: cleanCode(b.code),
+    order,
+  });
+  res.status(201).json(present(e.toObject()));
 });
 
 app.put('/api/entries/:id', auth, async (req, res) => {
-  const e = await Entry.findByIdAndUpdate(req.params.id, pick(req.body, ['title', 'cpp', 'js', 'note', 'order']), { new: true });
+  const b = req.body || {};
+  const update = pick(b, ['title', 'note']);
+  if (b.code) update.code = cleanCode(b.code);
+  const e = await Entry.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true }).lean();
   if (!e) return res.status(404).json({ error: 'Entry not found' });
-  res.json(e);
+  res.json(present(e));
 });
 
 app.delete('/api/entries/:id', auth, async (req, res) => {
@@ -93,14 +161,19 @@ app.delete('/api/entries/:id', auth, async (req, res) => {
 
 const SEED = [
   { slug: 'io', title: 'Input / Output', entries: [
-    { title: 'Print a line', cpp: 'cout << "Hello" << endl;', js: 'console.log("Hello");',
-      note: 'endl adds a newline and flushes. console.log already adds the newline.' },
-    { title: 'Read a number', cpp: 'int n;\ncin >> n;', js: 'const n = Number(prompt());',
-      note: 'Browser uses prompt(). In Node, read stdin with the readline module.' },
+    { title: 'Print a line', note: 'endl adds a newline and flushes. console.log already adds the newline.',
+      cpp: 'cout << "Hello" << endl;', java: 'System.out.println("Hello");',
+      js: 'console.log("Hello");', python: 'print("Hello")', go: 'fmt.Println("Hello")' },
+    { title: 'Read a number', note: 'Browser uses prompt(). In Node, read stdin with the readline module.',
+      cpp: 'int n;\ncin >> n;', js: 'const n = Number(prompt());' },
   ]},
   { slug: 'loops', title: 'Loops', entries: [
-    { title: 'for loop', cpp: 'for (int i = 0; i < n; i++) {\n  cout << i;\n}', js: 'for (let i = 0; i < n; i++) {\n  console.log(i);\n}',
-      note: 'Same shape. Use let, not var.' },
+    { title: 'for loop', note: 'Same shape in all of them. Use let, not var, in JavaScript.',
+      cpp: 'for (int i = 0; i < n; i++) {\n  cout << i;\n}',
+      java: 'for (int i = 0; i < n; i++) {\n  System.out.println(i);\n}',
+      js: 'for (let i = 0; i < n; i++) {\n  console.log(i);\n}',
+      python: 'for i in range(n):\n    print(i)',
+      go: 'for i := 0; i < n; i++ {\n    fmt.Println(i)\n}' },
     { title: 'Range-for', cpp: 'for (int x : v) cout << x;', js: 'for (const x of v) console.log(x);' },
   ]},
   { slug: 'dsa', title: 'DSA: vector & map', entries: [
@@ -115,7 +188,8 @@ const SEED = [
       note: 'JS bitwise ops are 32-bit signed. Use BigInt for 64-bit values.' },
   ]},
   { slug: 'linked', title: 'Pointers & Linked Lists', entries: [
-    { title: 'Node', cpp: 'struct Node { int val; Node* next; };\nNode* head = nullptr;', js: 'class Node {\n  constructor(val) { this.val = val; this.next = null; }\n}\nlet head = null;',
+    { title: 'Node', cpp: 'struct Node { int val; Node* next; };\nNode* head = nullptr;',
+      js: 'class Node {\n  constructor(val) { this.val = val; this.next = null; }\n}\nlet head = null;',
       note: 'JS has no raw pointers. Object references play that role.' },
   ]},
 ];
@@ -124,7 +198,13 @@ async function seed() {
   for (const [i, s] of SEED.entries()) {
     await Section.create({ slug: s.slug, title: s.title, order: i });
     for (const [j, e] of (s.entries || []).entries()) {
-      await Entry.create({ ...e, section: s.slug, order: j });
+      await Entry.create({
+        section: s.slug,
+        title: e.title,
+        note: e.note || '',
+        code: cleanCode(e),
+        order: j,
+      });
     }
   }
 }
