@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C++ ⇄ JavaScript</title>
+<style>
+:root{--bg:#fafafa;--fg:#111;--mut:#777;--line:#e5e5e5;--code:#f3f3f1;--acc:#2b5fd9}
+@media (prefers-color-scheme:dark){:root{--bg:#0f0f10;--fg:#eee;--mut:#888;--line:#262626;--code:#17171a;--acc:#7aa2ff}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;z-index:5}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:18px;margin:0}
+nav{display:flex;gap:8px;overflow-x:auto;margin-top:8px;scrollbar-width:none}
+nav a{white-space:nowrap;color:var(--mut);text-decoration:none;font-size:14px;padding:4px 10px;border:1px solid var(--line);border-radius:99px}
+main{max-width:1100px;margin:0 auto;padding:16px}
+section{margin:40px 0}
+h2{font-size:22px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.entry{border-top:1px solid var(--line);padding:16px 0}
+.etitle{font-weight:600}
+.note{color:var(--mut);font-size:14px;margin:4px 0 10px;white-space:pre-wrap}
+.row{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+.panel{flex:0 0 min(90vw,520px);scroll-snap-align:start;background:var(--code);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);padding:6px 12px;border-bottom:1px solid var(--line)}
+pre{margin:0;padding:12px;overflow-x:auto;font:14px/1.5 ui-monospace,Menlo,monospace}
+button{font:inherit;font-size:14px;background:none;color:var(--acc);border:1px solid var(--line);border-radius:8px;padding:4px 10px;cursor:pointer}
+button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+input,textarea{width:100%;font:inherit;background:var(--code);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px;margin:4px 0 10px}
+textarea.code{font:14px/1.5 ui-monospace,Menlo,monospace}
+label{font-size:12px;color:var(--mut);text-transform:uppercase}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+dialog{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:12px;max-width:340px;width:90%}
+dialog input{display:block}
+.err{color:#d33;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1>C++ ⇄ JavaScript</h1><button id="authBtn">Sign in</button></div>
+  <nav id="nav"></nav>
+</header>
+<main id="main"><p>Loading…</p></main>
+
+<dialog id="login">
+  <form id="loginForm">
+    <h3 style="margin-top:0">Sign in</h3>
+    <input name="username" placeholder="Username" autocomplete="username" required>
+    <input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+    <div class="bar">
+      <button class="primary" type="submit">Sign in</button>
+      <button type="button" id="cancelLogin">Cancel</button>
+    </div>
+    <p id="loginErr" class="err"></p>
+  </form>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const api = '/api';
+let token = localStorage.getItem('token') || '';
+let data = [];
+const isAdmin = () => !!token;
+
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'class') n.className = v;
+    else n[k] = v;
+  }
+  for (const c of kids.flat()) if (c) n.append(c);
+  return n;
+}
+
+async function call(method, url, body) {
+  const r = await fetch(api + url, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401 && token) { logout(); throw new Error('Session expired, please sign in again'); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return r.json();
+}
+
+async function load() {
+  data = await call('GET', '/sections');
+  render();
+}
+
+function render() {
+  $('#authBtn').textContent = isAdmin() ? 'Sign out' : 'Sign in';
+  $('#nav').replaceChildren(...data.map(s => el('a', { href: '#' + s.slug, textContent: s.title })));
+  $('#main').replaceChildren(
+    ...data.map(renderSection),
+    isAdmin() && el('button', { textContent: '+ New section', on: { click: newSection } })
+  );
+}
+
+function renderSection(s) {
+  return el('section', { id: s.slug },
+    el('h2', {},
+      el('span', { textContent: s.title }),
+      isAdmin() && el('button', { textContent: '+ Entry', on: { click: () => addEntry(s.slug) } })),
+    ...s.entries.map(e => e.editing ? editor(e) : card(e)),
+    !s.entries.length && el('p', { class: 'note', textContent: isAdmin() ? 'Empty. Add an entry.' : 'Coming soon.' })
+  );
+}
+
+function card(e) {
+  return el('div', { class: 'entry' },
+    el('div', { class: 'etitle', textContent: e.title }),
+    e.note && el('div', { class: 'note', textContent: e.note }),
+    el('div', { class: 'row' }, panel('C++', e.cpp), panel('JavaScript', e.js)),
+    isAdmin() && el('div', { class: 'bar' },
+      el('button', { textContent: 'Edit', on: { click: () => { e.editing = true; render(); } } }))
+  );
+}
+
+function panel(label, code) {
+  return el('div', { class: 'panel' },
+    el('div', { class: 'lbl', textContent: label }),
+    el('pre', { textContent: code }));
+}
+
+function editor(e) {
+  const f = {
+    title: el('input', { value: e.title, placeholder: 'Title' }),
+    cpp: el('textarea', { class: 'code', value: e.cpp, rows: 5, placeholder: 'C++' }),
+    js: el('textarea', { class: 'code', value: e.js, rows: 5, placeholder: 'JavaScript' }),
+    note: el('textarea', { value: e.note, rows: 2, placeholder: 'Your notes' }),
+  };
+  const save = async () => {
+    const body = Object.fromEntries(Object.entries(f).map(([k, n]) => [k, n.value]));
+    await call('PUT', '/entries/' + e._id, body);
+    await load();
+  };
+  const remove = async () => {
+    if (!confirm('Delete this entry?')) return;
+    await call('DELETE', '/entries/' + e._id);
+    await load();
+  };
+  return el('div', { class: 'entry' },
+    el('label', { textContent: 'Title' }), f.title,
+    el('label', { textContent: 'C++' }), f.cpp,
+    el('label', { textContent: 'JavaScript' }), f.js,
+    el('label', { textContent: 'Notes' }), f.note,
+    el('div', { class: 'bar' },
+      el('button', { class: 'primary', textContent: 'Save', on: { click: save } }),
+      el('button', { textContent: 'Cancel', on: { click: () => { e.editing = false; render(); } } }),
+      el('button', { textContent: 'Delete', on: { click: remove } })));
+}
+
+async function addEntry(slug) {
+  await call('POST', '/entries', { section: slug, title: 'New entry', cpp: '', js: '', note: '' });
+  await load();
+}
+
+async function newSection() {
+  const title = prompt('Section title?');
+  if (!title) return;
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'section-' + Date.now();
+  await call('POST', '/sections', { slug, title, order: data.length });
+  await load();
+}
+
+function logout() {
+  token = '';
+  localStorage.removeItem('token');
+  render();
+}
+
+$('#authBtn').onclick = () => isAdmin() ? logout() : $('#login').showModal();
+$('#cancelLogin').onclick = () => $('#login').close();
+$('#loginForm').onsubmit = async ev => {
+  ev.preventDefault();
+  $('#loginErr').textContent = '';
+  try {
+    const r = await call('POST', '/login', Object.fromEntries(new FormData(ev.target)));
+    token = r.token;
+    localStorage.setItem('token', token);
+    ev.target.reset();
+    $('#login').close();
+    render();
+  } catch (err) {
+    $('#loginErr').textContent = err.message;
+  }
+};
+
+load().catch(err => { $('#main').textContent = 'Could not load: ' + err.message; });
+</script>
+</body>
+</html>
