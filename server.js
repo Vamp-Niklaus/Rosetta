@@ -159,40 +159,7 @@ app.delete('/api/entries/:id', auth, async (req, res) => {
   res.json({ ok: true });
 });
 
-const SEED = [
-  { slug: 'io', title: 'Input / Output', entries: [
-    { title: 'Print a line', note: 'endl adds a newline and flushes. console.log already adds the newline.',
-      cpp: 'cout << "Hello" << endl;', java: 'System.out.println("Hello");',
-      js: 'console.log("Hello");', python: 'print("Hello")', go: 'fmt.Println("Hello")' },
-    { title: 'Read a number', note: 'Browser uses prompt(). In Node, read stdin with the readline module.',
-      cpp: 'int n;\ncin >> n;', js: 'const n = Number(prompt());' },
-  ]},
-  { slug: 'loops', title: 'Loops', entries: [
-    { title: 'for loop', note: 'Same shape in all of them. Use let, not var, in JavaScript.',
-      cpp: 'for (int i = 0; i < n; i++) {\n  cout << i;\n}',
-      java: 'for (int i = 0; i < n; i++) {\n  System.out.println(i);\n}',
-      js: 'for (let i = 0; i < n; i++) {\n  console.log(i);\n}',
-      python: 'for i in range(n):\n    print(i)',
-      go: 'for i := 0; i < n; i++ {\n    fmt.Println(i)\n}' },
-    { title: 'Range-for', cpp: 'for (int x : v) cout << x;', js: 'for (const x of v) console.log(x);' },
-  ]},
-  { slug: 'dsa', title: 'DSA: vector & map', entries: [
-    { title: 'vector', cpp: 'vector<int> v;\nv.push_back(5);\nint s = v.size();', js: 'const v = [];\nv.push(5);\nconst s = v.length;' },
-    { title: 'map', cpp: 'map<string,int> m;\nm["a"] = 1;', js: 'const m = new Map();\nm.set("a", 1);',
-      note: 'unordered_map maps to Map as well. Plain objects work for simple cases.' },
-  ]},
-  { slug: 'dp', title: 'Dynamic Programming', entries: [] },
-  { slug: 'graphs', title: 'Graphs', entries: [] },
-  { slug: 'bits', title: 'Bit Manipulation', entries: [
-    { title: 'Get bit i', cpp: 'int bit = (n >> i) & 1;', js: 'const bit = (n >> i) & 1;',
-      note: 'JS bitwise ops are 32-bit signed. Use BigInt for 64-bit values.' },
-  ]},
-  { slug: 'linked', title: 'Pointers & Linked Lists', entries: [
-    { title: 'Node', cpp: 'struct Node { int val; Node* next; };\nNode* head = nullptr;',
-      js: 'class Node {\n  constructor(val) { this.val = val; this.next = null; }\n}\nlet head = null;',
-      note: 'JS has no raw pointers. Object references play that role.' },
-  ]},
-];
+const SEED = require('./seed-data');
 
 async function seed() {
   for (const [i, s] of SEED.entries()) {

@@ -6,6 +6,7 @@
 <title>Rosetta</title>
 <style>
 :root {
+  color-scheme: light;
   --bg:      #f5f5f4;
   --surface: #ffffff;
   --border:  #e2e2e0;
@@ -20,6 +21,7 @@
   --mono:    ui-monospace,'Cascadia Code',Menlo,monospace;
 }
 :root[data-theme=dark] {
+  color-scheme: dark;
   --bg:#141414; --surface:#1e1e1e; --border:#2e2e2e;
   --fg:#e8e8e6; --fg2:#8a8a82; --code-bg:#262626;
   --acc:#748ffc; --acc-fg:#0d0d0d; --danger:#e06c6c;
@@ -27,6 +29,7 @@
 }
 @media(prefers-color-scheme:dark){
   :root:not([data-theme=light]){
+    color-scheme: dark;
     --bg:#141414;--surface:#1e1e1e;--border:#2e2e2e;
     --fg:#e8e8e6;--fg2:#8a8a82;--code-bg:#262626;
     --acc:#748ffc;--acc-fg:#0d0d0d;--danger:#e06c6c;
@@ -36,6 +39,10 @@
 
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{font:15px/1.6 system-ui,sans-serif;background:var(--bg);color:var(--fg);min-height:100vh;transition:background .2s,color .2s}
+::-webkit-scrollbar{height:6px;width:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:99px}
+::-webkit-scrollbar-thumb:hover{background:var(--fg2)}
 
 /* Header */
 header{position:sticky;top:0;z-index:10;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:var(--shadow);padding:0 16px}
@@ -57,8 +64,9 @@ button.danger-ghost{border-color:transparent;background:transparent;color:var(--
 button.danger-ghost:hover{opacity:.7}
 
 /* Inline text inputs – no borders, blends with the card */
-[contenteditable]{outline:none;cursor:text;border-radius:4px;transition:background .15s}
+[contenteditable]{outline:none;cursor:text;border-radius:4px;transition:background .15s;min-height:1.4em;display:inline-block;width:100%}
 [contenteditable]:focus{background:var(--code-bg)}
+[contenteditable][data-placeholder]:empty::before{content:attr(data-placeholder);color:var(--fg2);pointer-events:none}
 
 /* Auto-grow textarea used for code and notes */
 .auto-ta{
@@ -108,7 +116,7 @@ main{max-width:1060px;margin:0 auto;padding:20px 16px 48px}
 .entry-note{font-size:13px;color:var(--fg2);white-space:pre-wrap;line-height:1.5;word-break:break-word}
 
 /* Code panels */
-.code-row{display:flex;gap:10px;overflow-x:auto;padding-bottom:2px;scrollbar-width:thin}
+.code-row{display:flex;gap:10px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
 .code-panel{flex:0 0 min(85vw,480px);background:var(--code-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden}
 .code-label{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--fg2);padding:5px 12px;border-bottom:1px solid var(--border)}
 .code-body{padding:12px;overflow-x:auto}
