@@ -25,6 +25,27 @@ const Entry = mongoose.model('Entry', new mongoose.Schema({
   order: { type: Number, default: 0 },
 }, { timestamps: true }));
 
+const Setting = mongoose.model('Setting', new mongoose.Schema({
+  key: { type: String, unique: true, required: true },
+  langOrder: { type: [String], default: LANGS },
+  hiddenLangs: { type: [String], default: [] },
+}));
+
+function normalizeLangOrder(order) {
+  const seen = new Set();
+  const out = [];
+  for (const k of Array.isArray(order) ? order : []) {
+    if (LANGS.includes(k) && !seen.has(k)) { seen.add(k); out.push(k); }
+  }
+  for (const k of LANGS) if (!seen.has(k)) out.push(k);
+  return out;
+}
+
+function normalizeHiddenLangs(hidden) {
+  const valid = [...new Set((Array.isArray(hidden) ? hidden : []).filter(k => LANGS.includes(k)))];
+  return valid.length < LANGS.length ? valid : valid.slice(0, LANGS.length - 1);
+}
+
 function safeEq(a, b) {
   const x = Buffer.from(String(a)), y = Buffer.from(String(b || ''));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
@@ -68,6 +89,25 @@ async function uniqueSlug(title) {
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, db: mongoose.connection.readyState === 1 });
+});
+
+app.get('/api/settings', async (req, res) => {
+  const doc = await Setting.findOne({ key: 'ui' }).lean();
+  res.json({
+    langOrder: normalizeLangOrder(doc?.langOrder),
+    hiddenLangs: normalizeHiddenLangs(doc?.hiddenLangs),
+  });
+});
+
+app.put('/api/settings', auth, async (req, res) => {
+  const langOrder = normalizeLangOrder(req.body?.langOrder);
+  const hiddenLangs = normalizeHiddenLangs(req.body?.hiddenLangs);
+  const doc = await Setting.findOneAndUpdate(
+    { key: 'ui' },
+    { $set: { langOrder, hiddenLangs } },
+    { upsert: true, new: true, lean: true }
+  );
+  res.json({ langOrder: doc.langOrder, hiddenLangs: doc.hiddenLangs });
 });
 
 app.post('/api/login', (req, res) => {
