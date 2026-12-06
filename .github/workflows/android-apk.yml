@@ -43,12 +43,12 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../Rosetta-v1.0.${{ github.run_number }}.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../PunkDB-v1.0.${{ github.run_number }}.apk
 
       - name: Create GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Rosetta Android v1.0.${{ github.run_number }}
+          name: PunkDB Android v1.0.${{ github.run_number }}
           generate_release_notes: true
-          files: Rosetta-v1.0.${{ github.run_number }}.apk
+          files: PunkDB-v1.0.${{ github.run_number }}.apk

@@ -153,7 +153,7 @@ export function AppShell({
               <CrateIcon className="size-[18px]" />
             </span>
             <span className="text-[17px] font-extrabold tracking-tight text-[var(--ink)]">
-              Rose<span className="highlighter">tta</span>
+              Punk<span className="highlighter">DB</span>
             </span>
           </Link>
 

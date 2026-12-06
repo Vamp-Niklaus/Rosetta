@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Rosetta</string>
-    <string name="title_activity_main">Rosetta</string>
+    <string name="app_name">PunkDB</string>
+    <string name="title_activity_main">PunkDB</string>
     <string name="package_name">com.rosetta.workspace</string>
     <string name="custom_url_scheme">com.rosetta.workspace</string>
 </resources>

@@ -51,7 +51,7 @@ export function LoginPage() {
               <CrateIcon className="size-8" />
             </span>
             <span className="text-2xl font-extrabold tracking-tight">
-              Rose<span className="highlighter">tta</span>
+              Punk<span className="highlighter">DB</span>
             </span>
           </Link>
           <p className="mt-1 text-xs text-[var(--muted-ink)]">

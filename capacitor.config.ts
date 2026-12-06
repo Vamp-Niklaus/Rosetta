@@ -2,7 +2,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "com.rosetta.workspace",
-  appName: "Rosetta",
+  appName: "PunkDB",
   webDir: "dist",
   server: {
     androidScheme: "https",
