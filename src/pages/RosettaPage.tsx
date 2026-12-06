@@ -12,6 +12,8 @@ import { api, getToken, type LangKey, type RosettaEntry, type RosettaSection } f
 import { cn } from "@/lib/utils";
 
 const DEFAULT_ORDER: LangKey[] = ["cpp", "java", "js", "python", "go"];
+const EMPTY_SECTIONS: RosettaSection[] = [];
+const DEFAULT_SETTINGS = { langOrder: DEFAULT_ORDER, hiddenLangs: [] as LangKey[] };
 const LANG_LABELS: Record<LangKey, string> = {
   cpp: "C++",
   java: "Java",
@@ -55,13 +57,13 @@ export function RosettaPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const isSignedIn = !!getToken();
 
-  const { data: sections = [], isPending } = useQuery({
+  const { data: sections = EMPTY_SECTIONS, isPending } = useQuery({
     queryKey: ["rosetta-sections"],
     queryFn: () => api.rosetta.listSections(),
     staleTime: 1000 * 60 * 10,
   });
 
-  const { data: serverSettings = { langOrder: DEFAULT_ORDER, hiddenLangs: [] as LangKey[] } } = useQuery({
+  const { data: serverSettings = DEFAULT_SETTINGS } = useQuery({
     queryKey: ["rosetta-settings"],
     queryFn: () => api.rosetta.getSettings(),
     staleTime: 1000 * 60 * 10,

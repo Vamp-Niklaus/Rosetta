@@ -14,6 +14,8 @@ import { cn, formatExternalUrl } from "@/lib/utils";
 
 const FKEY = ["folders"];
 const IKEY = ["items"];
+const EMPTY_FOLDERS: FolderOut[] = [];
+const EMPTY_ITEMS: FileItemOut[] = [];
 
 function typeIcon(type: string) {
   if (type === "pdf") return <FileText className="mt-0.5 size-4 text-[var(--rust)]" />;
@@ -23,19 +25,27 @@ function typeIcon(type: string) {
 }
 
 export function FilesPage() {
-  const token = getToken();
+  if (!getToken()) {
+    return (
+      <AppShell requireAuth>
+        <div />
+      </AppShell>
+    );
+  }
+  return <FilesContent />;
+}
+
+function FilesContent() {
   const qc = useQueryClient();
-  const { data: folders = [] } = useQuery({
+  const { data: folders = EMPTY_FOLDERS } = useQuery({
     queryKey: FKEY,
     queryFn: () => api.folders.list(),
     staleTime: Infinity,
-    enabled: !!token,
   });
-  const { data: items = [] } = useQuery({
+  const { data: items = EMPTY_ITEMS } = useQuery({
     queryKey: IKEY,
     queryFn: () => api.items.list(),
     staleTime: Infinity,
-    enabled: !!token,
   });
 
   const reload = async () => {
@@ -187,14 +197,6 @@ export function FilesPage() {
       toast.error(e.message || "Upload failed");
     }
   };
-
-  if (!token) {
-    return (
-      <AppShell requireAuth>
-        <div />
-      </AppShell>
-    );
-  }
 
   const hasSelection = selectedFolderIds.length > 0 || selectedItemIds.length > 0;
   const selectionCount = selectedFolderIds.length + selectedItemIds.length;

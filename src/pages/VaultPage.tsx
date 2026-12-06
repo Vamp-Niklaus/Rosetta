@@ -9,17 +9,27 @@ import { decryptSecret, encryptSecret, hasKey, lockVault, unlockVault } from "@/
 
 const KEY = ["vault"];
 const VERIFIER_KEY = "rosetta_vault_verifier";
+const EMPTY_ROWS: VaultRowOut[] = [];
 
 export function VaultPage() {
+  if (!getToken()) {
+    return (
+      <AppShell requireAuth>
+        <div />
+      </AppShell>
+    );
+  }
+  return <VaultContent />;
+}
+
+function VaultContent() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const token = getToken();
 
-  const { data: rows = [] } = useQuery({
+  const { data: rows = EMPTY_ROWS } = useQuery({
     queryKey: KEY,
     queryFn: () => api.vault.list(),
     staleTime: Infinity,
-    enabled: !!token,
   });
 
   const [unlocked, setUnlocked] = useState(hasKey());
@@ -84,14 +94,6 @@ export function VaultPage() {
       toast.error("Could not copy");
     }
   };
-
-  if (!token) {
-    return (
-      <AppShell requireAuth>
-        <div />
-      </AppShell>
-    );
-  }
 
   const visible = rows.filter((r) => !q || `${r.title} ${r.remark} ${r.identity}`.toLowerCase().includes(q.toLowerCase()));
 

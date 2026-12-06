@@ -3,8 +3,12 @@ import { useNavigate } from "react-router-dom";
 import { BookOpen, Code2, FileText, FolderTree, Search, ExternalLink } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api, getToken } from "@/lib/api";
+import { api, getToken, type FileItemOut, type ProblemOut, type RosettaSection } from "@/lib/api";
 import { cn } from "@/lib/utils";
+
+const EMPTY_ROSETTA: RosettaSection[] = [];
+const EMPTY_PROBLEMS: ProblemOut[] = [];
+const EMPTY_ITEMS: FileItemOut[] = [];
 
 interface SearchResult {
   id: string;
@@ -29,20 +33,20 @@ export function CommandPalette({
   const [activeIdx, setActiveIdx] = useState(0);
   const hasToken = !!getToken();
 
-  const { data: rosettaSections = [] } = useQuery({
+  const { data: rosettaSections = EMPTY_ROSETTA } = useQuery({
     queryKey: ["rosetta-sections"],
     queryFn: () => api.rosetta.listSections(),
     staleTime: 1000 * 60 * 10,
   });
 
-  const { data: problems = [] } = useQuery({
+  const { data: problems = EMPTY_PROBLEMS } = useQuery({
     queryKey: ["problems"],
     queryFn: () => api.problems.list({ deleted: false }),
     staleTime: 1000 * 60 * 15,
     enabled: open && hasToken,
   });
 
-  const { data: items = [] } = useQuery({
+  const { data: items = EMPTY_ITEMS } = useQuery({
     queryKey: ["items"],
     queryFn: () => api.items.list(),
     staleTime: 1000 * 60 * 15,

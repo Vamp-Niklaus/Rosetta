@@ -8,6 +8,7 @@ import type { JournalEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const KEY = ["journal"];
+const EMPTY_ENTRIES: JournalEntry[] = [];
 const iso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const MONTHS = [
@@ -16,10 +17,20 @@ const MONTHS = [
 ];
 
 export function JournalPage() {
-  const token = getToken();
+  if (!getToken()) {
+    return (
+      <AppShell requireAuth>
+        <div />
+      </AppShell>
+    );
+  }
+  return <JournalContent />;
+}
+
+function JournalContent() {
   const qc = useQueryClient();
 
-  const { data: rawEntries = [] } = useQuery({
+  const { data: rawEntries = EMPTY_ENTRIES } = useQuery({
     queryKey: KEY,
     queryFn: async () => {
       const list = await api.journal.list();
@@ -33,7 +44,6 @@ export function JournalPage() {
       }));
     },
     staleTime: Infinity,
-    enabled: !!token,
   });
 
   const refresh = useCallback(() => qc.invalidateQueries({ queryKey: KEY }), [qc]);
@@ -59,6 +69,9 @@ export function JournalPage() {
   const isDirtyRef = useRef(false);
   const saveTimerRef = useRef<any>(null);
 
+  const serverEntry = byDate.get(selected);
+  const serverUpdatedAt = serverEntry?.updatedAt ?? 0;
+
   useEffect(() => {
     const draftStr = localStorage.getItem(`journal_draft_${selected}`);
     if (draftStr) {
@@ -67,8 +80,9 @@ export function JournalPage() {
         return;
       } catch {}
     }
+    if (isDirtyRef.current && entryRef.current.date === selected) return;
     setCurrentEntry(
-      byDate.get(selected) ?? {
+      serverEntry ?? {
         date: selected,
         content: "",
         problemsSolved: 0,
@@ -79,7 +93,7 @@ export function JournalPage() {
     );
     isDirtyRef.current = false;
     setSaveStatus("idle");
-  }, [selected, byDate]);
+  }, [selected, serverUpdatedAt, serverEntry]);
 
   const flushSave = useCallback(async () => {
     if (saveTimerRef.current) {
@@ -132,14 +146,6 @@ export function JournalPage() {
     };
   }, []);
 
-  if (!token) {
-    return (
-      <AppShell requireAuth>
-        <div />
-      </AppShell>
-    );
-  }
-
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
   const firstDay = new Date(year, month, 1).getDay();
@@ -170,7 +176,6 @@ export function JournalPage() {
       </div>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[340px_1fr]">
-        {/* Calendar */}
         <section className="paper-card p-4 h-fit">
           <div className="flex items-center justify-between">
             <button
@@ -238,7 +243,6 @@ export function JournalPage() {
           </button>
         </section>
 
-        {/* Markdown Logger */}
         <section className="paper-card paper-grid p-4 sm:p-5">
           <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
             <h2 className="text-sm font-extrabold">{selected}</h2>
