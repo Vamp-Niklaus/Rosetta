@@ -46,7 +46,7 @@ type SheetAction = {
   algos?: string[];
 };
 
-const KEY = ["problems"];
+const BOOTSTRAP_KEY = ["sheet-bootstrap"] as const;
 const DIFF_CLASS: Record<string, string> = {
   Easy: "bg-[var(--mint)] text-[var(--ink)]",
   Medium: "bg-[var(--orange)] text-[var(--ink)]",
@@ -101,36 +101,22 @@ const emptyProblem = (category: string, subtopic: string): Problem => ({
 
 export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
   const qc = useQueryClient();
-  const { data: rawProblems = EMPTY_PROBLEMS, isPending } = useLocalData(KEY, async () => {
-    const list = await api.problems.list({ deleted: false });
-    return list.map(normalizeProblem);
+  const { data: bootstrap, isPending } = useLocalData(BOOTSTRAP_KEY, async () => {
+    const b = await api.problems.bootstrap();
+    return {
+      problems: b.problems.map(normalizeProblem),
+      trashedProblems: b.trashed_problems.map(normalizeProblem),
+      categories: b.categories,
+      subtopics: b.subtopics.map((s) => ({ id: s.id, categoryId: s.category_id, name: s.name })),
+      uiState: b.ui_state,
+    };
   });
+  const rawProblems = bootstrap?.problems ?? EMPTY_PROBLEMS;
   const problems = rawProblems;
-  const { data: trashedProblems = EMPTY_PROBLEMS } = useLocalData(["trashedProblems"], async () => {
-    const list = await api.problems.list({ deleted: true });
-    return list.map(normalizeProblem);
-  });
-  const { data: dbCategories = EMPTY_CATEGORIES } = useLocalData(["categories"], async () => {
-    return api.sections.listCategories();
-  });
-  const { data: dbSubtopics = EMPTY_SUBTOPICS } = useLocalData(["subtopics"], async () => {
-    const cats = await api.sections.listCategories();
-    const subArrays = await Promise.all(
-      cats.map((c) => api.sections.listSubtopics(c.id).catch(() => []))
-    );
-    const allSub: any[] = [];
-    cats.forEach((c, idx) => {
-      subArrays[idx].forEach((s) => allSub.push({ id: s.id, categoryId: s.category_id, name: s.name }));
-    });
-    return allSub;
-  });
-  const { data: uiState } = useLocalData(["ui-state"], async () => {
-    try {
-      return await api.settings.getUIState();
-    } catch {
-      return null;
-    }
-  });
+  const trashedProblems = bootstrap?.trashedProblems ?? EMPTY_PROBLEMS;
+  const dbCategories = bootstrap?.categories ?? EMPTY_CATEGORIES;
+  const dbSubtopics = bootstrap?.subtopics ?? EMPTY_SUBTOPICS;
+  const uiState = bootstrap?.uiState ?? null;
   const refresh = useRefresh();
 
   const [editMode, setEditMode] = useState(false);
@@ -267,16 +253,22 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
     if (patch.youtubeUrl !== undefined) payload.youtube_url = patch.youtubeUrl;
     if (patch.practiceLinks !== undefined) payload.practice_links = patch.practiceLinks;
 
-    const prev = qc.getQueryData<Problem[]>(KEY);
-    qc.setQueryData<Problem[]>(KEY, (old) =>
-      old ? old.map((item) => (String(item.id) === String(id) ? { ...item, ...patch } : item)) : old,
+    const prev = qc.getQueryData<any>(BOOTSTRAP_KEY);
+    qc.setQueryData<any>(BOOTSTRAP_KEY, (old: any) =>
+      old
+        ? {
+            ...old,
+            problems: old.problems.map((item: Problem) =>
+              String(item.id) === String(id) ? { ...item, ...patch } : item,
+            ),
+          }
+        : old,
     );
 
     try {
       await api.problems.patch(id, payload);
-      void refresh(KEY);
     } catch (err: any) {
-      if (prev) qc.setQueryData(KEY, prev);
+      if (prev) qc.setQueryData(BOOTSTRAP_KEY, prev);
       toast.error(err?.message || "Failed to save update");
     }
   };
@@ -316,7 +308,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
 
     if (patches.length === 0) return;
     await Promise.all(patches.map(({ item, nextOrder }) => api.problems.patch(item.id!, { order: nextOrder })));
-    await refresh(KEY);
+    await refresh(BOOTSTRAP_KEY);
   };
 
   const inCat = useMemo(
@@ -560,27 +552,17 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
           {sidebarContent}
         </ResizableSidebar>
 
-        <main className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6">
-          <div className="paper-card paper-grid p-4 sm:p-6">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--line)] pb-4">
-              <div>
-                <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-                  {mode === "dsa" ? "DSA Sheet" : "Algo Sheet"}
-                </h1>
-                <p className="text-sm text-[var(--muted-ink)]">
-                  {mode === "dsa"
-                    ? `${problems.length} problems grouped by topic and subtopic · drag rows or folders to reorder.`
-                    : "Same problems, grouped by the algorithms you tagged them with · drag rows or folders to reorder."}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
+        <main className="flex-1 min-w-0 p-2.5 sm:p-5 lg:p-6">
+          <div className="paper-card paper-grid p-3 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                <div className="relative flex-1 min-w-[140px] sm:flex-initial">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-ink)]" />
                   <input
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
                     placeholder="Filter problems..."
-                    className="h-9 w-48 sm:w-56 rounded-[8px] border border-[var(--line-strong)] bg-[var(--sheet)] pl-8 pr-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted-ink)] outline-none focus:border-[var(--ink)]"
+                    className="h-9 w-full sm:w-52 rounded-[8px] border border-[var(--line-strong)] bg-[var(--sheet)] pl-8 pr-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted-ink)] outline-none focus:border-[var(--ink)]"
                   />
                 </div>
                 <select
@@ -609,8 +591,13 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                       : "border-[var(--line-strong)] bg-[var(--sheet)] text-[var(--muted-ink)] hover:text-[var(--ink)]",
                   )}
                 >
-                  <Pencil className="size-4" /> Edit Mode
+                  <Pencil className="size-4" /> <span className="hidden sm:inline">Edit Mode</span><span className="sm:hidden">Edit</span>
                 </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex h-9 items-center rounded-[8px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2.5 text-xs font-bold text-[var(--muted-ink)]">
+                  {problems.length} problems
+                </span>
                 <button
                   onClick={() => setChatOpen((o) => !o)}
                   className={cn(
@@ -886,9 +873,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
           <ChatBot
             context={mode}
             onRefresh={async () => {
-              await refresh(["categories"]);
-              await refresh(["subtopics"]);
-              await refresh(KEY);
+              await refresh(BOOTSTRAP_KEY);
             }}
             onClose={() => setChatOpen(false)}
             onAddProblem={async (payload) => {
@@ -910,9 +895,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                 youtube_url: payload.youtube_url ?? "",
                 practice_links: payload.practice_links ?? (payload.practice_url ? [{ platform: payload.platform ?? "LeetCode", url: payload.practice_url }] : []),
               });
-              await refresh(["categories"]);
-              await refresh(["subtopics"]);
-              await refresh(KEY);
+              await refresh(BOOTSTRAP_KEY);
               toast.success(`Added: ${payload.title}`);
             }}
             onAddMultipleProblems={async (payloads) => {
@@ -926,9 +909,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                 practice_links: p.practice_links ?? (p.practice_url ? [{ platform: p.platform ?? "LeetCode", url: p.practice_url }] : []),
               }));
               await api.problems.sync(syncPayloads);
-              await refresh(["categories"]);
-              await refresh(["subtopics"]);
-              await refresh(KEY);
+              await refresh(BOOTSTRAP_KEY);
               toast.success(`Added / synced ${payloads.length} problems with backend database.`);
             }}
           />
@@ -982,8 +963,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
               practice_links: value.practiceLinks,
             });
           }
-          await refresh(["categories"]);
-          await refresh(KEY);
+          await refresh(BOOTSTRAP_KEY);
           setEditing(null);
           toast.success("Problem saved");
         }}
@@ -998,9 +978,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
           if (deleting?.id) {
             await api.problems.delete(String(deleting.id));
             setDeleting(null);
-            await refresh(["categories"]);
-            await refresh(["trashedProblems"]);
-            await refresh(KEY);
+            await refresh(BOOTSTRAP_KEY);
             toast.success("Problem moved to trash");
           }
         }}
@@ -1019,7 +997,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
           if (!section) return;
           setAddingSection(false);
           await api.sections.createCategory(section);
-          await refresh(["categories"]);
+          await refresh(BOOTSTRAP_KEY);
           setCat(section);
         }}
       />
@@ -1039,7 +1017,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
           const catObj = dbCategories.find(c => c.name === cat);
           if (catObj?.id) {
             await api.sections.createSubtopic(catObj.id, name);
-            await refresh(["subtopics"]);
+            await refresh(BOOTSTRAP_KEY);
           }
         }}
       />
@@ -1065,8 +1043,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
           for (const p of problemsToUpdate) {
             if (p.id) await api.problems.patch(String(p.id), { category: newName });
           }
-          await refresh(["categories"]);
-          await refresh(KEY);
+          await refresh(BOOTSTRAP_KEY);
           setCat(newName);
           toast.success("Section renamed");
         }}
@@ -1080,9 +1057,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
         onConfirm={async () => {
           setDeletingSection(false);
           await api.problems.deleteSection(cat);
-          await refresh(["categories"]);
-          await refresh(["trashedProblems"]);
-          await refresh(KEY);
+          await refresh(BOOTSTRAP_KEY);
           toast.success("Section and all its problems moved to trash");
         }}
       />
@@ -1105,7 +1080,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
           for (const p of problemsToUpdate) {
             if (p.id) await api.problems.patch(String(p.id), { subtopic: newName });
           }
-          await refresh(KEY);
+          await refresh(BOOTSTRAP_KEY);
           toast.success("Subtopic renamed");
         }}
       />
@@ -1123,8 +1098,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
           for (const p of problemsToDelete) {
             if (p.id) await api.problems.delete(String(p.id));
           }
-          await refresh(KEY);
-          await refresh(["trashedProblems"]);
+          await refresh(BOOTSTRAP_KEY);
           toast.success("Subtopic problems moved to trash");
         }}
       />
@@ -1138,9 +1112,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                 <button
                   onClick={async () => {
                     await api.problems.restoreAll();
-                    await refresh(["categories"]);
-                    await refresh(["trashedProblems"]);
-                    await refresh(KEY);
+                    await refresh(BOOTSTRAP_KEY);
                     toast.success("Restored all problems from trash!");
                   }}
                   className="mr-6 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90"
@@ -1163,9 +1135,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                   <button
                     onClick={async () => {
                       if (p.id) await api.problems.restore(String(p.id));
-                      await refresh(["categories"]);
-                      await refresh(["trashedProblems"]);
-                      await refresh(KEY);
+                      await refresh(BOOTSTRAP_KEY);
                       toast.success(`Restored: ${p.title}`);
                     }}
                     className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-accent"
@@ -1178,6 +1148,15 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Floating Add Problem button — accessible anywhere without scrolling to top */}
+      <button
+        onClick={() => setEditing(emptyProblem(cat, subtopics[0] ?? "General"))}
+        title="Add Problem"
+        className="btn-pop fixed bottom-5 right-5 z-30 inline-flex h-11 items-center gap-1.5 rounded-full bg-[var(--green)] px-4 text-sm font-extrabold text-[var(--ink)] shadow-lg"
+      >
+        <Plus className="size-4" /> Problem
+      </button>
     </AppShell>
   );
 }

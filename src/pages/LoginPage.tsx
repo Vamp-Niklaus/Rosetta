@@ -1,22 +1,30 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, Eye, EyeOff, Globe, Loader2, Lock, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { CrateIcon, useTheme } from "@/components/AppShell";
-import { api, setTokens } from "@/lib/api";
+import { api, getBackendUrl, setBackendUrl, setTokens } from "@/lib/api";
 
 export function LoginPage() {
   useTheme();
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
+  const isCapacitor = typeof window !== "undefined" && (window as any).Capacitor?.isNativePlatform?.();
+  const [showServer, setShowServer] = useState(() => Boolean(isCapacitor && !getBackendUrl()));
+  const [serverUrl, setServerUrl] = useState(() => getBackendUrl());
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) return;
+    if (showServer || serverUrl) {
+      setBackendUrl(serverUrl);
+    }
     setLoading(true);
     try {
       const res =
@@ -24,6 +32,7 @@ export function LoginPage() {
           ? await api.auth.login(email, password)
           : await api.auth.register(email, password);
       setTokens(res.access_token, res.refresh_token);
+      qc.clear();
       toast.success(mode === "login" ? "Welcome back!" : "Account created!");
       navigate("/dsa");
     } catch (err: any) {
@@ -106,6 +115,32 @@ export function LoginPage() {
             >
               {loading ? <Loader2 className="size-4 animate-spin" /> : <><span>{mode === "login" ? "Sign In" : "Create Account"}</span><ArrowRight className="size-4" /></>}
             </button>
+
+            {showServer ? (
+              <div className="pt-1">
+                <div className="relative">
+                  <Globe className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-ink)]" />
+                  <input
+                    type="url"
+                    value={serverUrl}
+                    onChange={(e) => setServerUrl(e.target.value)}
+                    placeholder="https://your-rosetta-server.onrender.com"
+                    className="w-full rounded-[9px] border border-[var(--line-strong)] bg-[var(--elevated)] py-2 pl-9 pr-3 text-xs outline-none focus:border-[var(--ink)]"
+                  />
+                </div>
+                <p className="mt-1 text-[10px] text-[var(--muted-ink)]">Backend API URL (saved on device)</p>
+              </div>
+            ) : (
+              <div className="text-right">
+                <button
+                  type="button"
+                  onClick={() => setShowServer(true)}
+                  className="text-[10px] font-semibold text-[var(--muted-ink)] hover:text-[var(--ink)]"
+                >
+                  Server URL
+                </button>
+              </div>
+            )}
           </form>
 
           <div className="mt-4 text-center">

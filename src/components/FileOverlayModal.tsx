@@ -17,6 +17,7 @@ export function FileOverlayModal({ item, onClose, onSaved }: FileOverlayModalPro
   const [draft, setDraft] = useState<FileItemOut | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [viewMode, setViewMode] = useState<"markdown" | "original">("markdown");
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -24,6 +25,8 @@ export function FileOverlayModal({ item, onClose, onSaved }: FileOverlayModalPro
     // Default to edit mode if note/md content is being edited, or view mode if previewing
     setIsEditing(false);
     setIsFullScreen(false);
+    const itemExt = (item?.title?.split(".").pop() || "").toLowerCase();
+    setViewMode(itemExt === "txt" ? "original" : "markdown");
   }, [item]);
 
   if (!item || !draft) return null;
@@ -35,7 +38,7 @@ export function FileOverlayModal({ item, onClose, onSaved }: FileOverlayModalPro
   const isImage = draft.type === "image" || ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext);
   const isVideo = ["mp4", "webm", "ogg", "mov", "mkv"].includes(ext);
   const isAudio = ["mp3", "wav", "ogg", "aac", "flac"].includes(ext);
-  const isMd = draft.type === "md" || draft.type === "note" || ext === "md" || ext === "markdown";
+  const isMd = draft.type === "md" || draft.type === "note" || ext === "md" || ext === "markdown" || ext === "txt";
   const isLink = draft.type === "link";
 
   const handleSave = async () => {
@@ -123,6 +126,35 @@ export function FileOverlayModal({ item, onClose, onSaved }: FileOverlayModalPro
                 </button>
               ) : null}
 
+              {isMd && !isEditing && (
+                <div className="inline-flex rounded-md border border-border bg-secondary/60 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("markdown")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-[5px] font-medium transition-colors",
+                      viewMode === "markdown"
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    Markdown
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("original")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-[5px] font-medium transition-colors",
+                      viewMode === "original"
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    Original
+                  </button>
+                </div>
+              )}
+
               {/* Title / Renamable Input */}
               <input
                 value={draft.title}
@@ -180,6 +212,12 @@ export function FileOverlayModal({ item, onClose, onSaved }: FileOverlayModalPro
                   minHeight="100%"
                   className="h-full w-full rounded-lg border border-border"
                 />
+              ) : viewMode === "original" ? (
+                <div className="max-w-4xl mx-auto p-6 bg-muted rounded-xl border border-border text-foreground">
+                  <pre className="whitespace-pre-wrap break-words font-mono text-sm leading-relaxed text-foreground">
+                    {draft.content || ""}
+                  </pre>
+                </div>
               ) : (
                 <div className="max-w-4xl mx-auto p-6 bg-muted rounded-xl border border-border text-foreground">
                   <div

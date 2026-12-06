@@ -1,13 +1,43 @@
 import { toast } from "sonner";
 
-export const BACKEND_URL = (import.meta.env.VITE_API_URL as string) || "";
-const BASE = `${BACKEND_URL.replace(/\/+$/, "")}/api/v1`;
+export function getBackendUrl(): string {
+  if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+    const custom = localStorage.getItem("rosetta_api_url");
+    if (custom) return custom.replace(/\/+$/, "");
+  }
+  return ((import.meta.env.VITE_API_URL as string) || "").replace(/\/+$/, "");
+}
 
-// ---- Token helpers --------------------------------------------------------
+export function setBackendUrl(url: string) {
+  if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+    const clean = url.trim().replace(/\/+$/, "");
+    if (clean) localStorage.setItem("rosetta_api_url", clean);
+    else localStorage.removeItem("rosetta_api_url");
+  }
+}
+
+export const BACKEND_URL = getBackendUrl();
+const apiBase = () => `${getBackendUrl()}/api/v1`;
+
+// ---- Token helpers (Access Token in RAM, Refresh Token via HttpOnly Cookie / Native Fallback) ----
+
+let _accessTokenInRam: string | null = null;
+let _hasSessionHint: boolean =
+  typeof window !== "undefined" && typeof localStorage !== "undefined"
+    ? Boolean(localStorage.getItem("rosetta_has_session") || localStorage.getItem("refresh_token"))
+    : false;
+
+// Clean up any legacy access_token left in localStorage
+if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+  localStorage.removeItem("access_token");
+}
 
 export function getToken(): string | null {
-  if (typeof window === "undefined" || typeof localStorage === "undefined") return null;
-  return localStorage.getItem("access_token");
+  return _accessTokenInRam;
+}
+
+export function hasSession(): boolean {
+  return Boolean(_accessTokenInRam || _hasSessionHint);
 }
 
 export function getRefreshToken(): string | null {
@@ -16,16 +46,22 @@ export function getRefreshToken(): string | null {
 }
 
 export function setTokens(accessToken: string, refreshToken?: string) {
+  _accessTokenInRam = accessToken;
+  _hasSessionHint = true;
   if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
-    localStorage.setItem("access_token", accessToken);
+    localStorage.setItem("rosetta_has_session", "1");
+    // Store refresh token only when needed for cross-origin/Capacitor mobile; web also gets HttpOnly cookie
     if (refreshToken) localStorage.setItem("refresh_token", refreshToken);
   }
 }
 
 export function clearToken() {
+  _accessTokenInRam = null;
+  _hasSessionHint = false;
   if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
+    localStorage.removeItem("rosetta_has_session");
     localStorage.removeItem("crate_user_email");
     localStorage.removeItem("rosetta_vault_phrase");
     localStorage.removeItem("rosetta_vault_verifier");
@@ -34,37 +70,54 @@ export function clearToken() {
 
 let _refreshing: Promise<string | null> | null = null;
 
-async function tryRefresh(): Promise<string | null> {
-  const rf = getRefreshToken();
-  try {
-    const res = await fetch(`${BASE}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: rf || undefined }),
-      credentials: "include",
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    setTokens(data.access_token, data.refresh_token);
-    return data.access_token;
-  } catch {
-    return null;
-  }
+export async function tryRefresh(): Promise<string | null> {
+  if (_refreshing) return _refreshing;
+  _refreshing = (async () => {
+    const rf = getRefreshToken();
+    try {
+      const res = await fetch(`${apiBase()}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: rf || undefined }),
+        credentials: "include",
+      });
+      if (!res.ok) {
+        clearToken();
+        return null;
+      }
+      const data = await res.json();
+      setTokens(data.access_token, data.refresh_token);
+      return data.access_token as string;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    _refreshing = null;
+  });
+  return _refreshing;
+}
+
+export async function ensureAuthToken(): Promise<string | null> {
+  if (_accessTokenInRam) return _accessTokenInRam;
+  if (!_hasSessionHint) return null;
+  return tryRefresh();
 }
 
 async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
-  const token = getToken();
+  let token = getToken();
+  if (!token && _hasSessionHint && !path.startsWith("/auth/")) {
+    token = await ensureAuthToken();
+  }
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init.headers as Record<string, string>),
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE}${path}`, { ...init, headers, credentials: "include" });
+  const res = await fetch(`${apiBase()}${path}`, { ...init, headers, credentials: "include" });
 
-  if (res.status === 401 && retry && token) {
-    if (!_refreshing) _refreshing = tryRefresh().finally(() => { _refreshing = null; });
-    const newToken = await _refreshing;
+  if (res.status === 401 && retry && (token || _hasSessionHint)) {
+    const newToken = await tryRefresh();
     if (newToken) return request<T>(path, init, false);
     clearToken();
     throw new Error("Unauthorized");
@@ -83,7 +136,7 @@ async function upload<T>(path: string, formData: FormData): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {};
   if (token) headers["Authorization"] = `Bearer ${token}`;
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${apiBase()}${path}`, {
     method: "POST",
     body: formData,
     headers,
@@ -103,7 +156,7 @@ export async function* streamChat(
   toolResult?: { tool_call_id: string; name: string; args: any; content: string },
 ): AsyncGenerator<any, void, unknown> {
   const token = getToken();
-  const res = await fetch(`${BASE}/chat`, {
+  const res = await fetch(`${apiBase()}/chat`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -295,6 +348,19 @@ export interface UserProfile {
 
 // ---- API Namespaces -------------------------------------------------------
 
+export interface SheetBootstrapOut {
+  problems: ProblemOut[];
+  trashed_problems: ProblemOut[];
+  categories: CategoryOut[];
+  subtopics: SubtopicOut[];
+  ui_state: {
+    active_mode: string;
+    selected_category_dsa: string;
+    selected_category_algo: string;
+    collapsed_groups: Record<string, boolean>;
+  };
+}
+
 export const api = {
   auth: {
     register: (email: string, password: string) =>
@@ -337,6 +403,7 @@ export const api = {
   },
 
   problems: {
+    bootstrap: () => request<SheetBootstrapOut>("/problems/bootstrap"),
     list: (params?: { category?: string; status?: string; starred?: boolean; difficulty?: string; deleted?: boolean }) => {
       const q = new URLSearchParams();
       if (params?.category) q.set("category", params.category);
@@ -361,7 +428,7 @@ export const api = {
     restoreAll: () => request<{ status: string }>("/problems/restore-all", { method: "POST" }),
     bulkStatus: (ids: (string | number)[], status: string) =>
       request<ProblemOut[]>("/problems/bulk-status", { method: "POST", body: JSON.stringify({ ids, status }) }),
-    export: (fmt: "json" | "csv") => `${BASE}/problems/export?fmt=${fmt}`,
+    export: (fmt: "json" | "csv") => `${apiBase()}/problems/export?fmt=${fmt}`,
     sync: (problems: any[]) =>
       request<{ status: string; synced: number }>("/problems/sync", {
         method: "POST",
@@ -396,7 +463,7 @@ export const api = {
       if (folder_id != null) fd.append("folder_id", String(folder_id));
       return upload<FileItemOut>("/items/upload", fd);
     },
-    downloadUrl: (id: string) => `${BASE}/items/${id}/download`,
+    downloadUrl: (id: string) => `${apiBase()}/items/${id}/download`,
     linkPreview: (url: string) =>
       request<{ thumbnail_url: string; favicon_url: string; title: string }>(
         `/items/link-preview?url=${encodeURIComponent(url)}`,
