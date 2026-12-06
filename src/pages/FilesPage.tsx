@@ -17,11 +17,18 @@ const IKEY = ["items"];
 const EMPTY_FOLDERS: FolderOut[] = [];
 const EMPTY_ITEMS: FileItemOut[] = [];
 
-function typeIcon(type: string) {
-  if (type === "pdf") return <FileText className="mt-0.5 size-4 text-[var(--rust)]" />;
-  if (type === "image") return <ImageIcon className="mt-0.5 size-4 text-emerald-600 dark:text-emerald-400" />;
-  if (type === "link") return <Link2 className="mt-0.5 size-4 text-blue-600 dark:text-blue-400" />;
-  return <FilePlus2 className="mt-0.5 size-4 text-[var(--ink)]" />;
+function tileIcon(type: string) {
+  if (type === "pdf") return <FileText className="size-10 stroke-[1.6] text-[var(--rust)]" />;
+  if (type === "image") return <ImageIcon className="size-10 stroke-[1.6] text-[var(--ink)]" />;
+  if (type === "link") return <Link2 className="size-10 stroke-[1.6] text-[var(--ink)]" />;
+  return <FileText className="size-10 stroke-[1.6] text-[var(--ink)]" />;
+}
+
+function tileTone(type: string) {
+  if (type === "link") return "bg-[var(--mint)]";
+  if (type === "pdf") return "bg-[var(--orange)]";
+  if (type === "image") return "bg-[var(--blue)]";
+  return "bg-[var(--green)]";
 }
 
 export function FilesPage() {
@@ -352,7 +359,7 @@ function FilesContent() {
             ))}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3">
             {children.map((f) => {
               const isSelected = selectedFolderIds.includes(f.id);
               const isDragTarget = dragOverFolderId === f.id;
@@ -373,25 +380,34 @@ function FilesContent() {
                   }}
                   onDoubleClick={() => setCurrent(f.id)}
                   className={cn(
-                    "group flex items-center justify-between rounded-[11px] border bg-[var(--elevated)] p-3 cursor-pointer select-none transition-all",
-                    isSelected ? "btn-pop bg-[var(--sand)]" : "border-[var(--line-strong)] hover:border-[var(--ink)]",
+                    "group relative flex min-h-[146px] flex-col items-center justify-center gap-3 rounded-[10px] border-[1.5px] bg-[var(--sand)] p-4 text-center cursor-pointer select-none transition-all",
+                    isSelected
+                      ? "btn-pop border-[var(--ink)] ring-2 ring-[var(--ink)]"
+                      : "border-[var(--ink)]/70 shadow-[1.5px_2px_0_var(--drop)] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:border-[var(--ink)] hover:shadow-[2.5px_3px_0_var(--drop)]",
                     isDragTarget && "ring-2 ring-[var(--ink)]",
                   )}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="grid size-7 place-items-center rounded-[7px] border border-[var(--ink)]/40 bg-[var(--sand)]">
-                      <FolderIcon className="size-4" />
-                    </span>
-                    <span className="truncate text-xs font-bold">{f.name}</span>
-                  </div>
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button onClick={(e) => { e.stopPropagation(); setRenamingFolder(f); }} className="p-1 hover:text-[var(--ink)]">
-                      <Pencil className="size-3.5" />
+                  <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setRenamingFolder(f); }}
+                      className="rounded p-1 bg-[var(--paper)]/80 hover:bg-[var(--paper)] text-[var(--ink)]"
+                      title="Rename"
+                    >
+                      <Pencil className="size-3" />
                     </button>
-                    <button onClick={(e) => { e.stopPropagation(); setDeletingFolder(f); }} className="p-1 text-[var(--rust)]">
-                      <Trash2 className="size-3.5" />
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setDeletingFolder(f); }}
+                      className="rounded p-1 bg-[var(--paper)]/80 hover:bg-[var(--red)] text-[var(--rust)]"
+                      title="Delete"
+                    >
+                      <Trash2 className="size-3" />
                     </button>
                   </div>
+
+                  <FolderIcon className="size-10 stroke-[1.6] text-[var(--ink)]" />
+                  <span className="line-clamp-2 w-full text-[13.5px] font-extrabold leading-snug text-[var(--ink)]">
+                    {f.name}
+                  </span>
                 </div>
               );
             })}
@@ -412,63 +428,63 @@ function FilesContent() {
                   }}
                   onDoubleClick={() => setActiveOverlayItem(i)}
                   className={cn(
-                    "group flex flex-col justify-between rounded-[11px] border bg-[var(--elevated)] p-3.5 cursor-pointer select-none transition-all",
-                    isSelected ? "btn-pop bg-[var(--green-tile)]" : "border-[var(--line-strong)] hover:border-[var(--ink)]",
+                    "group relative flex min-h-[146px] flex-col items-center justify-center gap-2.5 rounded-[10px] border-[1.5px] p-4 text-center cursor-pointer select-none transition-all",
+                    tileTone(i.type),
+                    isSelected
+                      ? "btn-pop border-[var(--ink)] ring-2 ring-[var(--ink)]"
+                      : "border-[var(--ink)]/70 shadow-[1.5px_2px_0_var(--drop)] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:border-[var(--ink)] hover:shadow-[2.5px_3px_0_var(--drop)]",
                   )}
                 >
-                  <div>
-                    <div className="flex items-start gap-2.5">
-                      {typeIcon(i.type)}
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-bold">{i.title}</p>
-                        {i.type === "link" ? (
-                          <>
-                            <p className="truncate text-[11px] text-blue-600 dark:text-blue-400 mt-0.5">{i.url}</p>
-                            {i.content && <p className="line-clamp-2 text-[11px] text-[var(--muted-ink)] mt-1">{i.content}</p>}
-                          </>
-                        ) : (
-                          <p className="text-[11px] text-[var(--muted-ink)] uppercase mt-0.5">{i.type}</p>
-                        )}
-                        {i.tags?.length > 0 && (
-                          <div className="mt-2 flex flex-wrap gap-1">
-                            {i.tags.map((t) => (
-                              <span key={t} className="rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2 py-0.5 text-[10px] font-semibold">
-                                {t}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                  <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    {i.type === "link" && i.url && (
+                      <a
+                        href={formatExternalUrl(i.url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="rounded p-1 bg-[var(--paper)]/80 hover:bg-[var(--paper)] text-[var(--ink)]"
+                        title="Open link"
+                      >
+                        <ExternalLink className="size-3" />
+                      </a>
+                    )}
+                    <button
+                      onClick={(e) => { e.stopPropagation(); downloadFileItem(i); }}
+                      className="rounded p-1 bg-[var(--paper)]/80 hover:bg-[var(--paper)] text-[var(--ink)]"
+                      title="Download"
+                    >
+                      <Download className="size-3" />
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setActiveOverlayItem(i); }}
+                      className="rounded p-1 bg-[var(--paper)]/80 hover:bg-[var(--paper)] text-[var(--ink)]"
+                      title="Open / Edit"
+                    >
+                      <Pencil className="size-3" />
+                    </button>
+                    <button
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        await api.items.delete(i.id);
+                        await reload();
+                        toast.success("Deleted");
+                      }}
+                      className="rounded p-1 bg-[var(--paper)]/80 hover:bg-[var(--red)] text-[var(--rust)]"
+                      title="Delete"
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between border-t border-[var(--line)] pt-2 text-[10px] text-[var(--muted-ink)]">
-                    <span>Double-click to open</span>
-                    <div className="flex items-center gap-1">
-                      {i.type === "link" && i.url && (
-                        <a href={formatExternalUrl(i.url)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="p-1 hover:text-[var(--ink)]">
-                          <ExternalLink className="size-3.5" />
-                        </a>
-                      )}
-                      <button onClick={(e) => { e.stopPropagation(); downloadFileItem(i); }} className="p-1 hover:text-[var(--ink)]">
-                        <Download className="size-3.5" />
-                      </button>
-                      <button onClick={(e) => { e.stopPropagation(); setActiveOverlayItem(i); }} className="p-1 hover:text-[var(--ink)]">
-                        <Pencil className="size-3.5" />
-                      </button>
-                      <button
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          await api.items.delete(i.id);
-                          await reload();
-                          toast.success("Deleted");
-                        }}
-                        className="p-1 text-[var(--rust)]"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  </div>
+                  {tileIcon(i.type)}
+                  <span className="line-clamp-2 w-full text-[13.5px] font-extrabold leading-snug text-[var(--ink)]">
+                    {i.title}
+                  </span>
+                  {i.type === "link" && i.url && (
+                    <span className="max-w-full truncate text-[10px] font-medium text-[var(--ink-2)] opacity-75">
+                      {i.url.replace(/^https?:\/\//, "")}
+                    </span>
+                  )}
                 </div>
               );
             })}
