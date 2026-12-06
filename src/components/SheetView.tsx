@@ -551,9 +551,9 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
       <div className="flex min-h-[calc(100vh-3.5rem)] w-full">
         <ResizableSidebar
           storageKey={`rosetta_sheet_sidebar_${mode}`}
-          defaultWidth={304}
-          minWidth={230}
-          maxWidth={480}
+          defaultWidth={276}
+          minWidth={210}
+          maxWidth={460}
           drawerOpen={drawerOpen}
           onCloseDrawer={() => setDrawerOpen(false)}
         >
@@ -731,20 +731,20 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
 
                         {!collapsedGroups[group] && (
                           <div className="mt-3 overflow-x-auto rounded-[10px] border border-[var(--line-strong)] bg-[var(--sheet)]">
-                            <table className="w-full min-w-[980px] text-sm">
-                              <thead className="bg-[var(--paper-2)] text-xs uppercase text-[var(--ink)]">
+                            <table className="w-full text-[13px]">
+                              <thead className="bg-[var(--paper-2)] text-[11px] uppercase text-[var(--ink)]">
                                 <tr>
-                                  <th className="w-9 border-r border-[var(--line)] p-2.5 text-center" aria-label="Drag to reorder" />
-                                  <th className="w-14 border-r border-[var(--line)] p-3 text-center font-extrabold">Done</th>
-                                  <th className="w-12 border-r border-[var(--line)] p-3 text-center text-base font-extrabold" aria-label="Starred">★</th>
-                                  <th className="border-r border-[var(--line)] p-3 text-left font-extrabold">Problem</th>
-                                  <th className="w-20 border-r border-[var(--line)] p-3 text-center font-extrabold">Article</th>
-                                  <th className="w-20 border-r border-[var(--line)] p-3 text-center font-extrabold">Video</th>
-                                  <th className="w-24 border-r border-[var(--line)] p-3 text-center font-extrabold">Practice</th>
-                                  <th className="w-20 border-r border-[var(--line)] p-3 text-center font-extrabold">Note</th>
-                                  <th className="w-28 border-r border-[var(--line)] p-3 text-left font-extrabold">Difficulty</th>
-                                  <th className="w-32 border-r border-[var(--line)] p-3 text-left font-extrabold">Revision</th>
-                                  <th className="w-20 p-3 text-center font-extrabold">Edit</th>
+                                  <th className="w-7 border-r border-[var(--line)] px-1 py-2.5 text-center" aria-label="Drag to reorder" />
+                                  <th className="w-11 border-r border-[var(--line)] px-1.5 py-2.5 text-center font-extrabold">Done</th>
+                                  <th className="w-9 border-r border-[var(--line)] px-1.5 py-2.5 text-center text-sm font-extrabold" aria-label="Starred">★</th>
+                                  <th className="border-r border-[var(--line)] px-2.5 py-2.5 text-left font-extrabold">Problem</th>
+                                  <th className="w-14 border-r border-[var(--line)] px-1.5 py-2.5 text-center font-extrabold">Art</th>
+                                  <th className="w-14 border-r border-[var(--line)] px-1.5 py-2.5 text-center font-extrabold">Vid</th>
+                                  <th className="w-16 border-r border-[var(--line)] px-1.5 py-2.5 text-center font-extrabold">Link</th>
+                                  <th className="w-12 border-r border-[var(--line)] px-1.5 py-2.5 text-center font-extrabold">Note</th>
+                                  <th className="w-20 border-r border-[var(--line)] px-2 py-2.5 text-left font-extrabold">Diff</th>
+                                  <th className="w-28 border-r border-[var(--line)] px-2 py-2.5 text-left font-extrabold">Revision</th>
+                                  <th className="w-16 px-1.5 py-2.5 text-center font-extrabold">Edit</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -764,7 +764,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                                       dragProbId === p.id && "opacity-45",
                                     )}
                                   >
-                                    <td className="border-r border-[var(--line)] p-2 text-center">
+                                    <td className="border-r border-[var(--line)] px-1 py-2 text-center">
                                       <div
                                         draggable={Boolean(p.id)}
                                         onDragStart={(e) => {
@@ -775,10 +775,10 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                                         className="mx-auto inline-flex cursor-grab active:cursor-grabbing items-center justify-center rounded p-1 text-[var(--muted-ink)] hover:text-[var(--ink)]"
                                         title="Drag row to reorder"
                                       >
-                                        <GripVertical className="size-4" />
+                                        <GripVertical className="size-3.5" />
                                       </div>
                                     </td>
-                                    <td className="border-r border-[var(--line)] p-3 text-center">
+                                    <td className="border-r border-[var(--line)] px-1.5 py-2 text-center">
                                       <button
                                         type="button"
                                         aria-label={p.status === "done" ? `Mark ${p.title} unsolved` : `Mark ${p.title} done`}
@@ -786,7 +786,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                                           update(p.id!, { status: p.status === "done" ? "unsolved" : "done" })
                                         }
                                         className={cn(
-                                          "mx-auto grid size-6 place-items-center rounded border-2 transition-colors",
+                                          "mx-auto grid size-5.5 place-items-center rounded border-2 transition-colors",
                                           p.status === "done"
                                             ? "border-[var(--success-ink)] bg-[var(--mint)] text-[var(--ink)]"
                                             : "border-[var(--line-strong)] text-transparent hover:border-[var(--ink)]",
@@ -795,47 +795,47 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                                         <Check className="size-3.5" />
                                       </button>
                                     </td>
-                                    <td className="border-r border-[var(--line)] p-3 text-center">
+                                    <td className="border-r border-[var(--line)] px-1.5 py-2 text-center">
                                       <button type="button" aria-label={p.starred ? "Remove star" : "Star problem"} onClick={() => update(p.id!, { starred: p.starred ? 0 : 1 })}>
                                         <Star
                                           className={cn(
-                                            "size-5 transition-colors",
+                                            "size-4.5 transition-colors",
                                             p.starred ? "fill-amber-500 text-amber-500" : "text-[var(--muted-ink)] hover:text-[var(--ink)]",
                                           )}
                                         />
                                       </button>
                                     </td>
-                                    <td className="border-r border-[var(--line)] p-3">
-                                      <span className={cn("font-bold text-[var(--ink)]", p.status === "done" && "text-[var(--muted-ink)] line-through")}>
+                                    <td className="border-r border-[var(--line)] px-2.5 py-2">
+                                      <span className={cn("font-bold text-[var(--ink)] leading-snug", p.status === "done" && "text-[var(--muted-ink)] line-through")}>
                                         {p.title}
                                       </span>
                                     </td>
                                     <IconLink href={p.articleUrl} icon={BookOpen} />
                                     <IconLink href={p.youtubeUrl} icon={Youtube} />
                                     <PracticeLinksCell problem={p} />
-                                    <td className="border-r border-[var(--line)] p-3 text-center">
+                                    <td className="border-r border-[var(--line)] px-1.5 py-2 text-center">
                                       <button
                                         onClick={() => setNoteOf(p)}
                                         className={cn(
-                                          "inline-flex rounded-[6px] border p-1.5 transition-colors",
+                                          "inline-flex rounded-[6px] border p-1 transition-colors",
                                           p.note
                                             ? "border-[var(--ink)] bg-[var(--green)] text-[var(--ink)]"
                                             : "border-[var(--line-strong)] bg-[var(--sheet)] text-[var(--muted-ink)] hover:text-[var(--ink)]",
                                         )}
                                       >
-                                        <FileText className="size-4" />
+                                        <FileText className="size-3.5" />
                                       </button>
                                     </td>
-                                    <td className="border-r border-[var(--line)] p-3">
-                                      <span className={cn("inline-flex rounded-[6px] border border-[var(--ink)]/50 px-2 py-0.5 text-xs font-extrabold", DIFF_CLASS[p.difficulty])}>
+                                    <td className="border-r border-[var(--line)] px-2 py-2">
+                                      <span className={cn("inline-flex rounded-[6px] border border-[var(--ink)]/50 px-1.5 py-0.5 text-[11px] font-extrabold", DIFF_CLASS[p.difficulty])}>
                                         {p.difficulty}
                                       </span>
                                     </td>
-                                    <td className="border-r border-[var(--line)] p-3">
+                                    <td className="border-r border-[var(--line)] px-2 py-2">
                                       <select
                                         value={p.revision}
                                         onChange={(e) => update(p.id!, { revision: e.target.value as Revision })}
-                                        className="w-full rounded-[6px] border border-[var(--line-strong)] bg-[var(--sheet)] px-2 py-1.5 text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--ink)]"
+                                        className="w-full rounded-[6px] border border-[var(--line-strong)] bg-[var(--sheet)] px-1.5 py-1 text-[11px] font-bold text-[var(--ink)] outline-none focus:border-[var(--ink)]"
                                       >
                                         {REVISIONS.map((r) => (
                                           <option key={r} value={r}>
@@ -844,21 +844,21 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                                         ))}
                                       </select>
                                     </td>
-                                    <td className="p-3">
-                                      <div className="flex justify-center gap-2 text-[var(--ink)]">
+                                    <td className="px-1.5 py-2">
+                                      <div className="flex justify-center gap-1.5 text-[var(--ink)]">
                                         <button
                                           aria-label={`Edit ${p.title}`}
                                           onClick={() => setEditing(p)}
-                                          className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--sheet)] p-1.5 hover:bg-[var(--sand)]"
+                                          className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--sheet)] p-1 hover:bg-[var(--sand)]"
                                         >
-                                          <Pencil className="size-4" />
+                                          <Pencil className="size-3.5" />
                                         </button>
                                         <button
                                           aria-label={`Delete ${p.title}`}
                                           onClick={() => setDeleting(p)}
-                                          className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--sheet)] p-1.5 hover:bg-[var(--red)] hover:text-destructive"
+                                          className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--sheet)] p-1 hover:bg-[var(--red)] hover:text-destructive"
                                         >
-                                          <Trash2 className="size-4" />
+                                          <Trash2 className="size-3.5" />
                                         </button>
                                       </div>
                                     </td>
@@ -1184,18 +1184,18 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
 
 function IconLink({ href, icon: Icon }: { href: string; icon: typeof BookOpen }) {
   return (
-    <td className="border-r border-border/60 p-3 text-center">
+    <td className="border-r border-[var(--line)] px-1.5 py-2 text-center">
       {href ? (
         <a
           href={href}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex rounded bg-background p-1.5 text-foreground ring-1 ring-border transition-colors hover:text-[var(--accent-ink)]"
+          className="inline-flex rounded bg-background p-1 text-foreground ring-1 ring-border transition-colors hover:text-[var(--accent-ink)]"
         >
-          <Icon className="size-4" />
+          <Icon className="size-3.5" />
         </a>
       ) : (
-        <Icon className="inline-flex size-4 text-foreground/35" />
+        <Icon className="inline-flex size-3.5 text-foreground/35" />
       )}
     </td>
   );
@@ -1208,14 +1208,14 @@ function PracticeLinksCell({ problem }: { problem: Problem }) {
     
   if (links.length === 0) {
     return (
-      <td className="border-r border-border/60 p-3 text-center">
-        <ExternalLink className="inline-flex size-4 text-foreground/35" />
+      <td className="border-r border-[var(--line)] px-1.5 py-2 text-center">
+        <ExternalLink className="inline-flex size-3.5 text-foreground/35" />
       </td>
     );
   }
 
   return (
-    <td className="border-r border-border/60 p-3 text-center">
+    <td className="border-r border-[var(--line)] px-1.5 py-2 text-center">
       <div className="flex justify-center gap-1 flex-wrap">
         {links.map((l, i) => {
           let badge = "L";

@@ -164,7 +164,7 @@ export function CodeEditor({
           onKeyDown={handleKeyDown}
           readOnly={readOnly}
           spellCheck={false}
-          className="absolute inset-0 h-full w-full resize-none border-0 bg-transparent p-3 font-mono text-sm leading-6 text-transparent caret-primary outline-none selection:bg-primary/25"
+          className="absolute inset-0 h-full w-full resize-none border-0 bg-transparent p-3 font-mono text-sm leading-6 text-transparent caret-[var(--ink)] outline-none selection:bg-[var(--green-2)]/45"
           style={{ minHeight }}
         />
       </div>

@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AppShell, useTheme } from "@/components/AppShell";
 import { api, clearToken, getToken, type LangKey } from "@/lib/api";
-import { rekeyVault } from "@/lib/crypto";
+import { rekeyVault, unlockVault } from "@/lib/crypto";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_ORDER: LangKey[] = ["cpp", "java", "js", "python", "go"];
@@ -142,7 +142,10 @@ export function SettingsPage() {
     try {
       const rows = await api.vault.list();
       await rekeyVault(oldPhrase, newPhrase, rows);
-      localStorage.removeItem("rosetta_vault_verifier");
+      const res = await unlockVault(newPhrase, null);
+      localStorage.setItem("rosetta_vault_phrase", newPhrase);
+      if (res.verifier) localStorage.setItem("rosetta_vault_verifier", res.verifier);
+      else localStorage.removeItem("rosetta_vault_verifier");
       setOldPhrase("");
       setNewPhrase("");
       toast.success("Vault passphrase updated");

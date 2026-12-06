@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Copy, Eye, EyeOff, KeyRound, Lock, Plus, Settings, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { decryptSecret, encryptSecret, hasKey, lockVault, unlockVault } from "@/
 
 const KEY = ["vault"];
 const VERIFIER_KEY = "rosetta_vault_verifier";
+const PHRASE_KEY = "rosetta_vault_phrase";
 const EMPTY_ROWS: VaultRowOut[] = [];
 
 export function VaultPage() {
@@ -26,35 +27,82 @@ function VaultContent() {
   const navigate = useNavigate();
   const qc = useQueryClient();
 
-  const { data: rows = EMPTY_ROWS } = useQuery({
+  const { data: rows = EMPTY_ROWS, isPending } = useQuery({
     queryKey: KEY,
     queryFn: () => api.vault.list(),
     staleTime: Infinity,
   });
 
   const [unlocked, setUnlocked] = useState(hasKey());
+  const [manuallyLocked, setManuallyLocked] = useState(false);
+  const [checkingSaved, setCheckingSaved] = useState(false);
   const [pass, setPass] = useState("");
   const [q, setQ] = useState("");
   const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const autoTriedRef = useRef(false);
 
   const refresh = () => qc.invalidateQueries({ queryKey: KEY });
 
-  const unlock = async () => {
-    if (pass.length < 4) {
-      toast.error("Use at least 4 characters");
-      return;
+  const tryUnlockWith = async (candidate: string, fromStorage = false) => {
+    if (candidate.length < 4) {
+      if (!fromStorage) toast.error("Use at least 4 characters");
+      return false;
     }
-    const verifier = localStorage.getItem(VERIFIER_KEY);
-    const res = await unlockVault(pass, verifier);
+
+    const verifier = fromStorage ? localStorage.getItem(VERIFIER_KEY) : localStorage.getItem(VERIFIER_KEY);
+    const res = await unlockVault(candidate, verifier);
     if (!res.ok) {
-      toast.error("Wrong passphrase");
-      return;
+      localStorage.removeItem(PHRASE_KEY);
+      localStorage.removeItem(VERIFIER_KEY);
+      lockVault();
+      if (!fromStorage) toast.error("Wrong passphrase");
+      else toast.error("Saved passphrase failed — please enter your master passphrase");
+      return false;
     }
-    if (!verifier && res.verifier) {
+
+    // Also verify against an existing encrypted row in DB (catches rotations from another device)
+    const sample = rows.find((r) => Boolean(r.cipher && r.cipher.includes(":")));
+    if (sample) {
+      try {
+        await decryptSecret(sample.cipher);
+      } catch {
+        localStorage.removeItem(PHRASE_KEY);
+        localStorage.removeItem(VERIFIER_KEY);
+        lockVault();
+        toast.error(
+          fromStorage
+            ? "Saved passphrase did not match vault rows — please re-enter"
+            : "Wrong passphrase for existing vault entries",
+        );
+        return false;
+      }
+    }
+
+    localStorage.setItem(PHRASE_KEY, candidate);
+    if (res.verifier) {
       localStorage.setItem(VERIFIER_KEY, res.verifier);
+    } else if (!verifier) {
+      const fresh = await unlockVault(candidate, null);
+      if (fresh.verifier) localStorage.setItem(VERIFIER_KEY, fresh.verifier);
     }
     setPass("");
+    setManuallyLocked(false);
     setUnlocked(true);
+    return true;
+  };
+
+  useEffect(() => {
+    if (isPending || unlocked || manuallyLocked || autoTriedRef.current) return;
+    const saved = typeof window !== "undefined" ? localStorage.getItem(PHRASE_KEY) : null;
+    if (!saved) return;
+
+    autoTriedRef.current = true;
+    setCheckingSaved(true);
+    tryUnlockWith(saved, true).finally(() => setCheckingSaved(false));
+  }, [isPending, unlocked, manuallyLocked, rows]);
+
+  const unlock = () => {
+    void tryUnlockWith(pass, false);
   };
 
   const addRow = async () => {
@@ -116,8 +164,8 @@ function VaultContent() {
             placeholder="Master passphrase"
             className="mt-4 w-full rounded-[9px] border border-[var(--line-strong)] bg-[var(--elevated)] px-3 py-2 text-xs outline-none focus:border-[var(--ink)]"
           />
-          <button onClick={unlock} className="btn-pop mt-3 w-full rounded-[9px] bg-[var(--green)] px-3 py-2 text-xs font-bold">
-            Unlock
+          <button onClick={unlock} disabled={checkingSaved} className="btn-pop mt-3 w-full rounded-[9px] bg-[var(--green)] px-3 py-2 text-xs font-bold disabled:opacity-50">
+            {checkingSaved ? "Unlocking…" : "Unlock"}
           </button>
           <button
             onClick={() => navigate("/settings")}
@@ -148,7 +196,7 @@ function VaultContent() {
             <Plus className="size-3.5" /> Row
           </button>
           <button
-            onClick={() => { lockVault(); setRevealed({}); setUnlocked(false); }}
+            onClick={() => { lockVault(); setManuallyLocked(true); setRevealed({}); setUnlocked(false); }}
             className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-[var(--line-strong)] bg-[var(--elevated)] px-3 text-xs font-semibold hover:border-[var(--ink)]"
           >
             <Lock className="size-3.5" /> Lock

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
-  ArrowUp, ChevronRight, Clipboard, Copy, Download, ExternalLink, FilePlus2, FileText,
+  ArrowUp, Check, ChevronRight, Clipboard, Copy, Download, ExternalLink, FilePlus2, FileText,
   Folder as FolderIcon, FolderOpen, FolderPlus, Image as ImageIcon, LayoutGrid, Link2,
-  List, MoreVertical, MousePointer, Pencil, Scissors, Search, Trash2, Upload,
+  List, MoreVertical, MousePointer, Pencil, PlaySquare, Scissors, Search, Trash2, Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,19 +11,63 @@ import { AppShell } from "@/components/AppShell";
 import { AskDialog, ConfirmDialog } from "@/components/AskDialog";
 import { FileOverlayModal } from "@/components/FileOverlayModal";
 import { ResizableSidebar } from "@/components/ResizableSidebar";
-import { api, downloadFileItem, getToken, type FileItemOut, type FolderOut } from "@/lib/api";
+import { api, BACKEND_URL, downloadFileItem, getToken, type FileItemOut, type FolderOut } from "@/lib/api";
 import { cn, formatExternalUrl } from "@/lib/utils";
 
 const FKEY = ["folders"];
 const IKEY = ["items"];
+const PREVIEW_CACHE_KEY = "rosetta_link_previews_v1";
 const EMPTY_FOLDERS: FolderOut[] = [];
 const EMPTY_ITEMS: FileItemOut[] = [];
+
+type LinkPreviewMeta = { thumbnail_url: string; favicon_url: string; title?: string };
 
 type ContextMenuPayload =
   | { kind: "folder"; folder: FolderOut }
   | { kind: "item"; item: FileItemOut };
 
 type ContextMenuState = (ContextMenuPayload & { x: number; y: number }) | null;
+
+type MarqueeBox = { left: number; top: number; width: number; height: number };
+
+function extractHostname(rawUrl: string): string {
+  if (!rawUrl) return "";
+  try {
+    const u = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+    return u.hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function extractYouTubeInfo(rawUrl: string): { videoId: string; isPlaylist: boolean; isYouTube: boolean } {
+  if (!rawUrl) return { videoId: "", isPlaylist: false, isYouTube: false };
+  try {
+    const u = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+    const host = u.hostname.toLowerCase();
+    const isYouTube = host.includes("youtube.com") || host === "youtu.be";
+    if (!isYouTube) return { videoId: "", isPlaylist: false, isYouTube: false };
+    let videoId = "";
+    if (host === "youtu.be") {
+      videoId = u.pathname.replace(/^\/+/, "").split("/")[0] || "";
+    } else if (u.searchParams.get("v")) {
+      videoId = u.searchParams.get("v") || "";
+    } else {
+      const m = /^\/(shorts|embed|live)\/([^/?#]+)/.exec(u.pathname);
+      if (m) videoId = m[2];
+    }
+    const isPlaylist = Boolean(u.searchParams.get("list")) && (!videoId || u.pathname.includes("/playlist"));
+    return { videoId, isPlaylist, isYouTube };
+  } catch {
+    return { videoId: "", isPlaylist: false, isYouTube: false };
+  }
+}
+
+function resolveUploadSrc(url: string): string {
+  if (!url) return "";
+  if (/^https?:\/\//i.test(url)) return url;
+  return `${BACKEND_URL.replace(/\/+$/, "")}${url}`;
+}
 
 function tileIcon(type: string, sizeCls = "size-8") {
   if (type === "pdf") return <FileText className={cn(sizeCls, "stroke-[1.7] text-[var(--rust)]")} />;
@@ -58,6 +103,9 @@ export function FilesPage() {
 
 function FilesContent() {
   const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const current = searchParams.get("folder") || null;
+
   const { data: folders = EMPTY_FOLDERS } = useQuery({
     queryKey: FKEY,
     queryFn: () => api.folders.list(),
@@ -74,7 +122,6 @@ function FilesContent() {
     await qc.invalidateQueries({ queryKey: IKEY });
   };
 
-  const [current, setCurrent] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">(() => {
     if (typeof window === "undefined") return "grid";
@@ -102,14 +149,99 @@ function FilesContent() {
   const [deletingItem, setDeletingItem] = useState<FileItemOut | null>(null);
   const [confirmDeleteSelection, setConfirmDeleteSelection] = useState(false);
 
-  const children = folders.filter(
-    (f) => (f.parent_id || null) === current && (!q || f.name.toLowerCase().includes(q.toLowerCase())),
+  // Cached link previews (YouTube playlist thumbnails, OG images, favicons)
+  const [linkPreviews, setLinkPreviews] = useState<Record<string, LinkPreviewMeta>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      return JSON.parse(localStorage.getItem(PREVIEW_CACHE_KEY) || "{}");
+    } catch {
+      return {};
+    }
+  });
+  const fetchedUrlsRef = useRef<Set<string>>(new Set());
+
+  // Marquee box selection state
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const tileRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const justMarqueeRef = useRef(false);
+  const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
+
+  const registerTileRef = (key: string) => (el: HTMLElement | null) => {
+    if (el) tileRefs.current.set(key, el);
+    else tileRefs.current.delete(key);
+  };
+
+  const children = useMemo(
+    () =>
+      folders.filter(
+        (f) => (f.parent_id || null) === current && (!q || f.name.toLowerCase().includes(q.toLowerCase())),
+      ),
+    [folders, current, q],
   );
-  const contents = items.filter(
-    (i) =>
-      (i.folder_id || null) === current &&
-      (!q || `${i.title} ${(i.tags || []).join(" ")} ${i.url}`.toLowerCase().includes(q.toLowerCase())),
+  const contents = useMemo(
+    () =>
+      items.filter(
+        (i) =>
+          (i.folder_id || null) === current &&
+          (!q || `${i.title} ${(i.tags || []).join(" ")} ${i.url}`.toLowerCase().includes(q.toLowerCase())),
+      ),
+    [items, current, q],
   );
+
+  // Count children inside each folder for folder badges
+  const folderCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const f of folders) {
+      if (f.parent_id) map.set(f.parent_id, (map.get(f.parent_id) || 0) + 1);
+    }
+    for (const it of items) {
+      if (it.folder_id) map.set(it.folder_id, (map.get(it.folder_id) || 0) + 1);
+    }
+    return map;
+  }, [folders, items]);
+
+  // Fetch missing link previews (YouTube playlist thumbnails, OG images) in background
+  useEffect(() => {
+    const missing = contents.filter(
+      (it) =>
+        it.type === "link" &&
+        it.url &&
+        !it.thumbnail_url &&
+        !linkPreviews[it.url]?.thumbnail_url &&
+        !fetchedUrlsRef.current.has(it.url),
+    );
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      const batch = missing.slice(0, 12);
+      batch.forEach((b) => fetchedUrlsRef.current.add(b.url));
+      const updates: Record<string, LinkPreviewMeta> = {};
+      await Promise.all(
+        batch.map(async (it) => {
+          try {
+            const meta = await api.items.linkPreview(it.url);
+            updates[it.url] = meta;
+          } catch {
+            // Keep silent fallback to client-side favicon/YT ID
+          }
+        }),
+      );
+      if (!cancelled && Object.keys(updates).length > 0) {
+        setLinkPreviews((prev) => {
+          const next = { ...prev, ...updates };
+          try {
+            localStorage.setItem(PREVIEW_CACHE_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [contents, linkPreviews]);
 
   const crumbs = useMemo(() => {
     const path: FolderOut[] = [];
@@ -134,6 +266,30 @@ function FilesContent() {
   const clearSelection = () => {
     setSelectedFolderIds([]);
     setSelectedItemIds([]);
+  };
+
+  const navigateFolder = (folderId: string | null) => {
+    clearSelection();
+    setContextMenu(null);
+    setDrawerOpen(false);
+    if (folderId) setSearchParams({ folder: folderId });
+    else setSearchParams({});
+  };
+
+  const openItemDirectly = (i: FileItemOut) => {
+    if (i.type === "link" && i.url) {
+      window.open(formatExternalUrl(i.url), "_blank", "noopener,noreferrer");
+      return;
+    }
+    setActiveOverlayItem(i);
+  };
+
+  const toggleSelectFolder = (id: string) => {
+    setSelectedFolderIds((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  };
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedItemIds((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   };
 
   const handleCut = (override?: { folderIds: string[]; itemIds: string[] }) => {
@@ -174,6 +330,8 @@ function FilesContent() {
               content: it.content,
               url: it.url,
               tags: it.tags,
+              thumbnail_url: it.thumbnail_url,
+              favicon_url: it.favicon_url,
             });
           }
         }
@@ -192,7 +350,10 @@ function FilesContent() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setContextMenu(null);
+      if (e.key === "Escape") {
+        setContextMenu(null);
+        clearSelection();
+      }
       if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
         if (selectedFolderIds.length || selectedItemIds.length) { e.preventDefault(); handleCopy(); }
@@ -213,11 +374,77 @@ function FilesContent() {
     };
   }, [selectedFolderIds, selectedItemIds, clipboard, current]);
 
+  // Left-click marquee box selection on directory surface
+  const handleSurfaceMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || viewMode !== "grid") return;
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-file-tile]") || target.closest("button") || target.closest("a") || target.closest("input")) {
+      return;
+    }
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const additive = e.ctrlKey || e.metaKey;
+    const baseFolders = additive ? [...selectedFolderIds] : [];
+    const baseItems = additive ? [...selectedItemIds] : [];
+    let dragged = false;
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!dragged && Math.hypot(dx, dy) < 5) return;
+      dragged = true;
+
+      const left = Math.min(startX, ev.clientX);
+      const top = Math.min(startY, ev.clientY);
+      const width = Math.abs(dx);
+      const height = Math.abs(dy);
+      setMarquee({ left, top, width, height });
+
+      const selF = new Set<string>(baseFolders);
+      const selI = new Set<string>(baseItems);
+      const boxRight = left + width;
+      const boxBottom = top + height;
+
+      for (const f of children) {
+        const el = tileRefs.current.get(`folder:${f.id}`);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (!(r.right < left || r.left > boxRight || r.bottom < top || r.top > boxBottom)) {
+          selF.add(f.id);
+        }
+      }
+      for (const it of contents) {
+        const el = tileRefs.current.get(`item:${it.id}`);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (!(r.right < left || r.left > boxRight || r.bottom < top || r.top > boxBottom)) {
+          selI.add(it.id);
+        }
+      }
+      setSelectedFolderIds([...selF]);
+      setSelectedItemIds([...selI]);
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (dragged) {
+        justMarqueeRef.current = true;
+        setTimeout(() => { justMarqueeRef.current = false; }, 50);
+      }
+      setMarquee(null);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   const openMenuAt = (e: React.MouseEvent, payload: ContextMenuPayload) => {
     e.preventDefault();
     e.stopPropagation();
     const menuW = 190;
-    const menuH = 230;
+    const menuH = 240;
     const x = Math.min(e.clientX, window.innerWidth - menuW - 12);
     const y = Math.min(e.clientY, window.innerHeight - menuH - 12);
     setContextMenu({ ...payload, x: Math.max(8, x), y: Math.max(8, y) });
@@ -256,6 +483,19 @@ function FilesContent() {
     }
   };
 
+  const getVisuals = (i: FileItemOut) => {
+    const cached = i.url ? linkPreviews[i.url] : undefined;
+    const host = extractHostname(i.url);
+    const yt = extractYouTubeInfo(i.url);
+    const ytThumb = yt.videoId ? `https://i.ytimg.com/vi/${yt.videoId}/hqdefault.jpg` : "";
+    const thumbnailUrl = i.thumbnail_url || cached?.thumbnail_url || ytThumb || "";
+    const faviconUrl =
+      i.favicon_url ||
+      cached?.favicon_url ||
+      (host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64` : "");
+    return { host, yt, thumbnailUrl, faviconUrl };
+  };
+
   const hasSelection = selectedFolderIds.length > 0 || selectedItemIds.length > 0;
   const selectionCount = selectedFolderIds.length + selectedItemIds.length;
 
@@ -279,7 +519,7 @@ function FilesContent() {
 
       <div className="flex-1 overflow-y-auto px-2.5 py-2.5">
         <button
-          onClick={() => { setCurrent(null); setDrawerOpen(false); }}
+          onClick={() => navigateFolder(null)}
           onDragOver={(e) => { e.preventDefault(); setDragOverFolderId("ROOT"); }}
           onDragLeave={() => setDragOverFolderId(null)}
           onDrop={(e) => handleDropOnFolder(e, null)}
@@ -300,7 +540,7 @@ function FilesContent() {
           folders={folders}
           parentId={null}
           current={current}
-          onSelect={(id) => { setCurrent(id); setDrawerOpen(false); }}
+          onSelect={navigateFolder}
           onDelete={setDeletingFolder}
           onRename={setRenamingFolder}
           onDropOnFolder={handleDropOnFolder}
@@ -322,7 +562,7 @@ function FilesContent() {
       hasSidebar
       onToggleMobileDrawer={() => setDrawerOpen((d) => !d)}
     >
-      <div className="flex min-h-[calc(100vh-3.5rem)] w-full" onClick={clearSelection}>
+      <div className="flex min-h-[calc(100vh-3.5rem)] w-full">
         <ResizableSidebar
           storageKey="rosetta_files_sidebar_w"
           defaultWidth={268}
@@ -334,13 +574,13 @@ function FilesContent() {
           {sidebarContent}
         </ResizableSidebar>
 
-        <main className="flex-1 min-w-0 p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
+        <main className="flex-1 min-w-0 p-3 sm:p-5">
           <div className="paper-card paper-grid flex flex-col min-h-[calc(100vh-6rem)] overflow-hidden">
             {/* File Manager Top Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--sheet)] px-4 py-3">
               <div className="flex items-center gap-2 min-w-0">
                 <button
-                  onClick={() => setCurrent(parentFolderId)}
+                  onClick={() => navigateFolder(parentFolderId)}
                   disabled={current === null}
                   title="Go up one folder"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-[7px] border border-[var(--line-strong)] bg-[var(--paper-2)] text-[var(--ink)] hover:bg-[var(--sand)] disabled:opacity-35"
@@ -349,7 +589,7 @@ function FilesContent() {
                 </button>
                 <div className="flex flex-wrap items-center gap-1 text-xs">
                   <button
-                    onClick={() => setCurrent(null)}
+                    onClick={() => navigateFolder(null)}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={(e) => handleDropOnFolder(e, null)}
                     className="rounded px-1.5 py-0.5 font-extrabold text-[var(--ink)] hover:bg-[var(--paper-2)]"
@@ -360,7 +600,7 @@ function FilesContent() {
                     <span key={c.id} className="flex items-center gap-1">
                       <ChevronRight className="size-3.5 text-[var(--muted-ink)]" />
                       <button
-                        onClick={() => setCurrent(c.id)}
+                        onClick={() => navigateFolder(c.id)}
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={(e) => handleDropOnFolder(e, c.id)}
                         className="rounded px-1.5 py-0.5 font-bold text-[var(--ink)] hover:bg-[var(--paper-2)]"
@@ -485,30 +725,41 @@ function FilesContent() {
                   </>
                 ) : (
                   <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-[var(--muted-ink)]">
-                    <MousePointer className="size-3.5" /> Double-click to open · Right-click or ⋮ for options
+                    <MousePointer className="size-3.5" /> Click to open · Drag background to box-select · Right-click for options
                   </span>
                 )}
               </div>
             </div>
 
-            {/* Directory Surface */}
+            {/* Directory Surface with Marquee Selection */}
             <div
-              className="flex-1 p-3 sm:p-4"
-              onClick={() => { clearSelection(); setContextMenu(null); }}
+              ref={surfaceRef}
+              className="relative flex-1 p-3 sm:p-4 select-none"
+              onMouseDown={handleSurfaceMouseDown}
+              onClick={() => {
+                if (justMarqueeRef.current) return;
+                clearSelection();
+                setContextMenu(null);
+              }}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => handleDropOnFolder(e, current)}
             >
               {viewMode === "grid" ? (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(122px,1fr))] gap-2.5">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(144px,1fr))] gap-3">
                   {children.map((f) => {
                     const isSelected = selectedFolderIds.includes(f.id);
                     const isDragTarget = dragOverFolderId === f.id;
+                    const childTotal = folderCounts.get(f.id) || 0;
                     return (
                       <div
                         key={f.id}
+                        ref={registerTileRef(`folder:${f.id}`)}
+                        data-file-tile
                         draggable
                         onDragStart={(e) => {
-                          e.dataTransfer.setData("application/json", JSON.stringify({ folderIds: [f.id], itemIds: [] }));
+                          const dragFolders = isSelected ? selectedFolderIds : [f.id];
+                          const dragItems = isSelected ? selectedItemIds : [];
+                          e.dataTransfer.setData("application/json", JSON.stringify({ folderIds: dragFolders, itemIds: dragItems }));
                         }}
                         onDragOver={(e) => { e.preventDefault(); setDragOverFolderId(f.id); }}
                         onDragLeave={() => setDragOverFolderId(null)}
@@ -517,82 +768,199 @@ function FilesContent() {
                         onClick={(e) => {
                           e.stopPropagation();
                           setContextMenu(null);
-                          setSelectedFolderIds((p) => (e.ctrlKey || e.metaKey ? (p.includes(f.id) ? p.filter((x) => x !== f.id) : [...p, f.id]) : [f.id]));
-                          if (!e.ctrlKey && !e.metaKey) setSelectedItemIds([]);
+                          if (e.ctrlKey || e.metaKey) {
+                            toggleSelectFolder(f.id);
+                            return;
+                          }
+                          navigateFolder(f.id);
                         }}
-                        onDoubleClick={() => setCurrent(f.id)}
                         className={cn(
-                          "group relative flex h-[112px] flex-col items-center justify-center gap-2 rounded-[8px] border-[1.5px] bg-[var(--sand)] p-2.5 text-center cursor-pointer select-none transition-all",
+                          "group relative flex h-[132px] flex-col justify-between rounded-[9px] border-[1.5px] bg-[var(--sand)] p-2.5 cursor-pointer transition-all",
                           isSelected
                             ? "btn-pop border-[var(--ink)] ring-2 ring-[var(--ink)]"
-                            : "border-[var(--ink)]/70 shadow-[1.5px_2px_0_var(--drop)] hover:-translate-y-0.5 hover:border-[var(--ink)] hover:shadow-[2px_3px_0_var(--drop)]",
-                          isDragTarget && "ring-2 ring-[var(--ink)]",
+                            : "border-[var(--ink)]/75 shadow-[1.5px_2px_0_var(--drop)] hover:-translate-y-0.5 hover:border-[var(--ink)] hover:shadow-[2.5px_3px_0_var(--drop)]",
+                          isDragTarget && "ring-2 ring-[var(--ink)] scale-[1.02]",
                         )}
+                        title={`Open folder "${f.name}"`}
                       >
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.stopPropagation()}
-                          onClick={(e) => openMenuAt(e, { kind: "folder", folder: f })}
-                          className="absolute right-1 top-1 grid size-7 place-items-center rounded-[6px] bg-[var(--paper)]/75 text-[var(--ink)] opacity-90 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--paper)] transition-opacity"
-                          title="Folder options"
-                          aria-label={`Options for ${f.name}`}
-                        >
-                          <MoreVertical className="size-4" />
-                        </button>
+                        {/* Top folder tab accent */}
+                        <div className="flex items-center justify-between">
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleSelectFolder(f.id);
+                            }}
+                            aria-label={`Select folder ${f.name}`}
+                            className={cn(
+                              "grid size-5 place-items-center rounded-[5px] border transition-opacity",
+                              isSelected
+                                ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)] opacity-100"
+                                : "border-[var(--ink)]/50 bg-[var(--paper)]/85 text-transparent opacity-0 group-hover:opacity-100",
+                            )}
+                          >
+                            <Check className="size-3" />
+                          </button>
 
-                        <FolderIcon className="size-8 stroke-[1.7] text-[var(--ink)] shrink-0" />
-                        <span className="line-clamp-2 w-full text-[12px] font-extrabold leading-tight text-[var(--ink)] break-words">
-                          {f.name}
-                        </span>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => openMenuAt(e, { kind: "folder", folder: f })}
+                            className="grid size-6 place-items-center rounded-[6px] bg-[var(--paper)]/75 text-[var(--ink)] opacity-90 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--paper)] transition-opacity"
+                            title="Folder options"
+                            aria-label={`Options for ${f.name}`}
+                          >
+                            <MoreVertical className="size-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex flex-col items-center text-center gap-1 my-auto">
+                          <FolderIcon className="size-9 stroke-[1.7] text-[var(--ink)] shrink-0" />
+                          <span className="line-clamp-2 w-full text-[12px] font-extrabold leading-tight text-[var(--ink)] break-words">
+                            {f.name}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between text-[10px] font-bold text-[var(--ink-2)] opacity-75">
+                          <span>FOLDER</span>
+                          <span className="tabular-nums">{childTotal} {childTotal === 1 ? "item" : "items"}</span>
+                        </div>
                       </div>
                     );
                   })}
 
                   {contents.map((i) => {
                     const isSelected = selectedItemIds.includes(i.id);
+                    const { host, yt, thumbnailUrl, faviconUrl } = getVisuals(i);
+                    const isImageUpload = i.type === "image" && Boolean(i.url);
+                    const previewImgSrc = isImageUpload ? resolveUploadSrc(i.url) : thumbnailUrl;
                     return (
                       <div
                         key={i.id}
+                        ref={registerTileRef(`item:${i.id}`)}
+                        data-file-tile
                         draggable
                         onDragStart={(e) => {
-                          e.dataTransfer.setData("application/json", JSON.stringify({ folderIds: [], itemIds: [i.id] }));
+                          const dragFolders = isSelected ? selectedFolderIds : [];
+                          const dragItems = isSelected ? selectedItemIds : [i.id];
+                          e.dataTransfer.setData("application/json", JSON.stringify({ folderIds: dragFolders, itemIds: dragItems }));
                         }}
                         onContextMenu={(e) => openMenuAt(e, { kind: "item", item: i })}
                         onClick={(e) => {
                           e.stopPropagation();
                           setContextMenu(null);
-                          setSelectedItemIds((p) => (e.ctrlKey || e.metaKey ? (p.includes(i.id) ? p.filter((x) => x !== i.id) : [...p, i.id]) : [i.id]));
-                          if (!e.ctrlKey && !e.metaKey) setSelectedFolderIds([]);
+                          if (e.ctrlKey || e.metaKey) {
+                            toggleSelectItem(i.id);
+                            return;
+                          }
+                          openItemDirectly(i);
                         }}
-                        onDoubleClick={() => setActiveOverlayItem(i)}
                         className={cn(
-                          "group relative flex h-[112px] flex-col items-center justify-center gap-1.5 rounded-[8px] border-[1.5px] p-2.5 text-center cursor-pointer select-none transition-all",
+                          "group relative flex h-[132px] flex-col overflow-hidden rounded-[9px] border-[1.5px] cursor-pointer transition-all",
                           tileTone(i.type),
                           isSelected
                             ? "btn-pop border-[var(--ink)] ring-2 ring-[var(--ink)]"
-                            : "border-[var(--ink)]/70 shadow-[1.5px_2px_0_var(--drop)] hover:-translate-y-0.5 hover:border-[var(--ink)] hover:shadow-[2px_3px_0_var(--drop)]",
+                            : "border-[var(--ink)]/75 shadow-[1.5px_2px_0_var(--drop)] hover:-translate-y-0.5 hover:border-[var(--ink)] hover:shadow-[2.5px_3px_0_var(--drop)]",
                         )}
+                        title={i.type === "link" && i.url ? `Open ${i.url}` : `Open "${i.title}"`}
                       >
+                        {/* Overlay Selection Checkbox & Options Menu Button */}
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectItem(i.id);
+                          }}
+                          aria-label={`Select ${i.title}`}
+                          className={cn(
+                            "absolute left-1.5 top-1.5 z-10 grid size-5 place-items-center rounded-[5px] border transition-opacity",
+                            isSelected
+                              ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)] opacity-100"
+                              : "border-[var(--ink)]/60 bg-[var(--paper)]/90 text-transparent opacity-0 group-hover:opacity-100",
+                          )}
+                        >
+                          <Check className="size-3" />
+                        </button>
+
                         <button
                           type="button"
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => openMenuAt(e, { kind: "item", item: i })}
-                          className="absolute right-1 top-1 grid size-7 place-items-center rounded-[6px] bg-[var(--paper)]/75 text-[var(--ink)] opacity-90 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--paper)] transition-opacity"
+                          className="absolute right-1.5 top-1.5 z-10 grid size-6 place-items-center rounded-[6px] bg-[var(--paper)]/90 text-[var(--ink)] opacity-90 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--paper)] transition-opacity"
                           title="Item options"
                           aria-label={`Options for ${i.title}`}
                         >
-                          <MoreVertical className="size-4" />
+                          <MoreVertical className="size-3.5" />
                         </button>
 
-                        {tileIcon(i.type, "size-8 shrink-0")}
-                        <span className="line-clamp-2 w-full text-[12px] font-extrabold leading-tight text-[var(--ink)] break-words">
-                          {i.title}
-                        </span>
-                        {i.type === "link" && i.url && (
-                          <span className="max-w-full truncate text-[9.5px] font-medium text-[var(--ink-2)] opacity-75">
-                            {i.url.replace(/^https?:\/\//, "")}
-                          </span>
+                        {/* Top Preview Area: Thumbnail for YouTube/OG/Image OR Crisp Favicon/Type Icon */}
+                        {previewImgSrc ? (
+                          <div className="relative h-[68px] w-full shrink-0 border-b border-[var(--ink)]/30 bg-black/20 overflow-hidden">
+                            <img
+                              src={previewImgSrc}
+                              alt={i.title}
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).style.display = "none";
+                              }}
+                            />
+                            {faviconUrl && (
+                              <span className="absolute bottom-1 left-1.5 inline-flex items-center gap-1 rounded-[5px] border border-[var(--ink)]/40 bg-[var(--sheet)]/95 px-1.5 py-0.5 text-[9px] font-extrabold text-[var(--ink)]">
+                                <img
+                                  src={faviconUrl}
+                                  alt=""
+                                  className="size-3 rounded-xs object-contain"
+                                  onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+                                />
+                                {yt.isPlaylist ? (
+                                  <span className="inline-flex items-center gap-0.5 text-red-600 dark:text-red-400">
+                                    <PlaySquare className="size-2.5" /> PLAYLIST
+                                  </span>
+                                ) : yt.isYouTube ? (
+                                  <span>YOUTUBE</span>
+                                ) : (
+                                  <span>{host}</span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex flex-1 flex-col items-center justify-center pt-3">
+                            {i.type === "link" && faviconUrl ? (
+                              <div className="grid size-10 place-items-center rounded-[9px] border border-[var(--ink)]/35 bg-white/95 p-1.5 shadow-xs">
+                                <img
+                                  src={faviconUrl}
+                                  alt={host || i.title}
+                                  className="size-6 object-contain"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).style.display = "none";
+                                  }}
+                                />
+                              </div>
+                            ) : (
+                              tileIcon(i.type, "size-8")
+                            )}
+                          </div>
                         )}
+
+                        {/* Bottom Title + Type/Host Caption */}
+                        <div className="flex flex-1 flex-col justify-between px-2.5 py-1.5 text-center">
+                          <span className="line-clamp-2 w-full text-[11.5px] font-extrabold leading-tight text-[var(--ink)] break-words">
+                            {i.title}
+                          </span>
+                          <div className="mt-0.5 flex items-center justify-center gap-1 text-[9.5px] font-bold text-[var(--ink-2)] opacity-80">
+                            <span className="uppercase">{itemTypeLabel(i.type)}</span>
+                            {i.type === "link" && host && (
+                              <>
+                                <span>·</span>
+                                <span className="truncate max-w-[92px]">{host}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     );
                   })}
@@ -622,10 +990,9 @@ function FilesContent() {
                             key={f.id}
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedFolderIds([f.id]);
-                              setSelectedItemIds([]);
+                              if (e.ctrlKey || e.metaKey) toggleSelectFolder(f.id);
+                              else navigateFolder(f.id);
                             }}
-                            onDoubleClick={() => setCurrent(f.id)}
                             onContextMenu={(e) => openMenuAt(e, { kind: "folder", folder: f })}
                             className={cn(
                               "border-t border-[var(--line)] cursor-pointer transition-colors",
@@ -639,11 +1006,13 @@ function FilesContent() {
                               </div>
                             </td>
                             <td className="p-2.5 text-xs font-semibold text-[var(--muted-ink)]">Folder</td>
-                            <td className="p-2.5 text-xs text-[var(--muted-ink)] hidden md:table-cell">—</td>
+                            <td className="p-2.5 text-xs text-[var(--muted-ink)] hidden md:table-cell">
+                              {folderCounts.get(f.id) || 0} items
+                            </td>
                             <td className="p-2.5 text-right">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
-                                  onClick={(e) => { e.stopPropagation(); setCurrent(f.id); }}
+                                  onClick={(e) => { e.stopPropagation(); navigateFolder(f.id); }}
                                   className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2 py-1 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--green)]"
                                 >
                                   Open
@@ -669,15 +1038,15 @@ function FilesContent() {
                       })}
                       {contents.map((i) => {
                         const isSelected = selectedItemIds.includes(i.id);
+                        const { host, faviconUrl } = getVisuals(i);
                         return (
                           <tr
                             key={i.id}
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedItemIds([i.id]);
-                              setSelectedFolderIds([]);
+                              if (e.ctrlKey || e.metaKey) toggleSelectItem(i.id);
+                              else openItemDirectly(i);
                             }}
-                            onDoubleClick={() => setActiveOverlayItem(i)}
                             onContextMenu={(e) => openMenuAt(e, { kind: "item", item: i })}
                             className={cn(
                               "border-t border-[var(--line)] cursor-pointer transition-colors",
@@ -686,28 +1055,32 @@ function FilesContent() {
                           >
                             <td className="p-2.5 font-bold text-[var(--ink)]">
                               <div className="flex items-center gap-2.5">
-                                {tileIcon(i.type, "size-5 shrink-0")}
+                                {i.type === "link" && faviconUrl ? (
+                                  <img src={faviconUrl} alt="" className="size-5 rounded-xs shrink-0 object-contain" />
+                                ) : (
+                                  tileIcon(i.type, "size-5 shrink-0")
+                                )}
                                 <span className="truncate">{i.title}</span>
                               </div>
                             </td>
                             <td className="p-2.5 text-xs font-semibold text-[var(--muted-ink)]">{itemTypeLabel(i.type)}</td>
                             <td className="p-2.5 text-xs text-[var(--muted-ink)] truncate max-w-[260px] hidden md:table-cell">
-                              {i.url || "—"}
+                              {host || i.url || "—"}
                             </td>
                             <td className="p-2.5 text-right">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
-                                  onClick={(e) => { e.stopPropagation(); setActiveOverlayItem(i); }}
+                                  onClick={(e) => { e.stopPropagation(); openItemDirectly(i); }}
                                   className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2 py-1 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--green)]"
                                 >
-                                  Open
+                                  {i.type === "link" ? "Visit" : "Open"}
                                 </button>
                                 <button
-                                  onClick={(e) => { e.stopPropagation(); downloadFileItem(i); }}
+                                  onClick={(e) => { e.stopPropagation(); setActiveOverlayItem(i); }}
                                   className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--paper-2)] p-1.5 text-[var(--ink)] hover:bg-[var(--sand)]"
-                                  title="Download"
+                                  title="Edit details"
                                 >
-                                  <Download className="size-3.5" />
+                                  <Pencil className="size-3.5" />
                                 </button>
                                 <button
                                   onClick={(e) => { e.stopPropagation(); setDeletingItem(i); }}
@@ -732,12 +1105,25 @@ function FilesContent() {
                   </table>
                 </div>
               )}
+
+              {/* Marquee Rubber-Band Selection Overlay */}
+              {marquee && (
+                <div
+                  style={{
+                    left: marquee.left,
+                    top: marquee.top,
+                    width: marquee.width,
+                    height: marquee.height,
+                  }}
+                  className="pointer-events-none fixed z-40 rounded-[4px] border-[1.5px] border-[var(--ink)] bg-[var(--green-2)]/30"
+                />
+              )}
             </div>
           </div>
         </main>
       </div>
 
-      {/* Floating Right-Click / ⋮ Context Menu with generous clickable options */}
+      {/* Floating Right-Click / ⋮ Context Menu */}
       {contextMenu && (
         <div
           style={{ left: contextMenu.x, top: contextMenu.y }}
@@ -747,7 +1133,7 @@ function FilesContent() {
           {contextMenu.kind === "folder" ? (
             <>
               <button
-                onClick={() => { setCurrent(contextMenu.folder.id); setContextMenu(null); }}
+                onClick={() => { navigateFolder(contextMenu.folder.id); setContextMenu(null); }}
                 className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left hover:bg-[var(--paper-2)]"
               >
                 <FolderOpen className="size-4" /> Open Folder
@@ -780,12 +1166,6 @@ function FilesContent() {
             </>
           ) : (
             <>
-              <button
-                onClick={() => { setActiveOverlayItem(contextMenu.item); setContextMenu(null); }}
-                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left hover:bg-[var(--paper-2)]"
-              >
-                <Pencil className="size-4" /> Open / Edit
-              </button>
               {contextMenu.item.type === "link" && contextMenu.item.url && (
                 <a
                   href={formatExternalUrl(contextMenu.item.url)}
@@ -794,9 +1174,15 @@ function FilesContent() {
                   onClick={() => setContextMenu(null)}
                   className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left hover:bg-[var(--paper-2)]"
                 >
-                  <ExternalLink className="size-4" /> Visit URL
+                  <ExternalLink className="size-4" /> Open Link in New Tab
                 </a>
               )}
+              <button
+                onClick={() => { setActiveOverlayItem(contextMenu.item); setContextMenu(null); }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left hover:bg-[var(--paper-2)]"
+              >
+                <Pencil className="size-4" /> {contextMenu.item.type === "link" ? "Edit Link / Notes" : "Open / Edit"}
+              </button>
               <button
                 onClick={() => { downloadFileItem(contextMenu.item); setContextMenu(null); }}
                 className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left hover:bg-[var(--paper-2)]"
@@ -861,7 +1247,7 @@ function FilesContent() {
         title="Save Link"
         fields={[
           { name: "title", label: "Link Title" },
-          { name: "url", label: "URL (e.g. cp-algorithms.com)" },
+          { name: "url", label: "URL (e.g. youtube.com/playlist?list=... or cses.fi)" },
           { name: "content", label: "Notes (Optional)" },
         ]}
         onCancel={() => setAskingLink(false)}
@@ -902,7 +1288,7 @@ function FilesContent() {
         onConfirm={async () => {
           if (!deletingFolder) return;
           await api.folders.delete(deletingFolder.id);
-          if (current === deletingFolder.id) setCurrent(null);
+          if (current === deletingFolder.id) navigateFolder(null);
           await reload();
           setDeletingFolder(null);
           toast.success("Folder deleted");

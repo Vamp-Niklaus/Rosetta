@@ -27,6 +27,8 @@ export function clearToken() {
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
     localStorage.removeItem("crate_user_email");
+    localStorage.removeItem("rosetta_vault_phrase");
+    localStorage.removeItem("rosetta_vault_verifier");
   }
 }
 
@@ -220,6 +222,8 @@ export interface FileItemOut {
   content: string;
   url: string;
   tags: string[];
+  thumbnail_url?: string;
+  favicon_url?: string;
   file_path: string | null;
   updated_at: string;
 }
@@ -231,6 +235,8 @@ export interface FileItemIn {
   content?: string;
   url?: string;
   tags?: string[];
+  thumbnail_url?: string;
+  favicon_url?: string;
 }
 
 export interface VaultRowOut {
@@ -391,6 +397,10 @@ export const api = {
       return upload<FileItemOut>("/items/upload", fd);
     },
     downloadUrl: (id: string) => `${BASE}/items/${id}/download`,
+    linkPreview: (url: string) =>
+      request<{ thumbnail_url: string; favicon_url: string; title: string }>(
+        `/items/link-preview?url=${encodeURIComponent(url)}`,
+      ),
   },
 
   vault: {

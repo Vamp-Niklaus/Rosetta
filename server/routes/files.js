@@ -60,9 +60,124 @@ const itemOut = (i) => ({
   content: i.content || "",
   url: i.url || "",
   tags: Array.isArray(i.tags) ? i.tags : [],
+  thumbnail_url: i.thumbnail_url || "",
+  favicon_url: i.favicon_url || "",
   file_path: i.file_path || null,
   updated_at: i.updated_at || new Date(),
 });
+
+const previewCache = new Map();
+
+function isPrivateHost(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  if (!h || h === "localhost" || h === "::1" || h === "[::1]" || h.endsWith(".local")) return true;
+  if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h)) return true;
+  const m172 = /^172\.(\d+)\./.exec(h);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  return false;
+}
+
+function extractYouTubeVideoId(u) {
+  const host = u.hostname.toLowerCase();
+  if (host === "youtu.be") return u.pathname.replace(/^\/+/, "").split("/")[0] || "";
+  if (host.includes("youtube.com")) {
+    if (u.searchParams.get("v")) return u.searchParams.get("v") || "";
+    const m = /^\/(shorts|embed|live)\/([^/?#]+)/.exec(u.pathname);
+    if (m) return m[2];
+  }
+  return "";
+}
+
+function resolveMaybeUrl(raw, baseUrl) {
+  if (!raw) return "";
+  try {
+    return new URL(raw.trim(), baseUrl).href;
+  } catch {
+    return "";
+  }
+}
+
+async function fetchLinkMetadata(rawUrl) {
+  const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+  let parsed;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    return { thumbnail_url: "", favicon_url: "", title: "" };
+  }
+  if (!["http:", "https:"].includes(parsed.protocol) || isPrivateHost(parsed.hostname)) {
+    return { thumbnail_url: "", favicon_url: "", title: "" };
+  }
+
+  const cacheKey = parsed.href;
+  if (previewCache.has(cacheKey)) return previewCache.get(cacheKey);
+
+  const defaultFavicon = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsed.hostname)}&sz=64`;
+  let result = { thumbnail_url: "", favicon_url: defaultFavicon, title: "" };
+
+  const ytVid = extractYouTubeVideoId(parsed);
+  if (parsed.hostname.toLowerCase().includes("youtube.com") || parsed.hostname.toLowerCase() === "youtu.be") {
+    if (ytVid) {
+      result.thumbnail_url = `https://i.ytimg.com/vi/${ytVid}/hqdefault.jpg`;
+    }
+    try {
+      const oembedRes = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(parsed.href)}&format=json`,
+        { signal: AbortSignal.timeout(3500) },
+      );
+      if (oembedRes.ok) {
+        const data = await oembedRes.json();
+        if (data?.thumbnail_url) result.thumbnail_url = data.thumbnail_url;
+        if (data?.title) result.title = String(data.title);
+      }
+    } catch {}
+  } else {
+    try {
+      const res = await fetch(parsed.href, {
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; RosettaWorkspace/1.0)" },
+        redirect: "follow",
+        signal: AbortSignal.timeout(3500),
+      });
+      const ct = res.headers.get("content-type") || "";
+      if (res.ok && ct.includes("text/html")) {
+        const reader = res.body?.getReader();
+        let html = "";
+        if (reader) {
+          const dec = new TextDecoder();
+          while (html.length < 48_000) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            html += dec.decode(value, { stream: true });
+          }
+          reader.cancel().catch(() => {});
+        } else {
+          html = (await res.text()).slice(0, 48_000);
+        }
+
+        const ogImg =
+          /<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']/i.exec(html)?.[1] ||
+          /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/i.exec(html)?.[1];
+        const ogTitle =
+          /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(html)?.[1] ||
+          /<title[^>]*>([^<]+)<\/title>/i.exec(html)?.[1];
+        const iconHref =
+          /<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["']([^"']+)["']/i.exec(html)?.[1] ||
+          /<link[^>]+href=["']([^"']+)["'][^>]+rel=["'][^"']*icon[^"']*["']/i.exec(html)?.[1];
+
+        if (ogImg) result.thumbnail_url = resolveMaybeUrl(ogImg, res.url || parsed.href);
+        if (ogTitle) result.title = ogTitle.trim();
+        if (iconHref) result.favicon_url = resolveMaybeUrl(iconHref, res.url || parsed.href) || defaultFavicon;
+      }
+    } catch {}
+  }
+
+  if (previewCache.size >= 500) {
+    const oldest = previewCache.keys().next().value;
+    if (oldest !== undefined) previewCache.delete(oldest);
+  }
+  previewCache.set(cacheKey, result);
+  return result;
+}
 
 router.get("/folders", requireUser, async (req, res, next) => {
   try {
@@ -121,6 +236,17 @@ router.delete("/folders/:folderId", requireUser, async (req, res, next) => {
   }
 });
 
+router.get("/items/link-preview", requireUser, async (req, res, next) => {
+  try {
+    const rawUrl = String(req.query.url || "").trim();
+    if (!rawUrl) return res.json({ thumbnail_url: "", favicon_url: "", title: "" });
+    const meta = await fetchLinkMetadata(rawUrl);
+    res.json(meta);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get("/items", requireUser, async (req, res, next) => {
   try {
     const db = getDb();
@@ -137,6 +263,15 @@ router.post("/items", requireUser, async (req, res, next) => {
   try {
     const db = getDb();
     const b = req.body || {};
+    let thumbnailUrl = String(b.thumbnail_url || "");
+    let faviconUrl = String(b.favicon_url || "");
+    if ((b.type || "note") === "link" && b.url && (!thumbnailUrl || !faviconUrl)) {
+      const meta = await fetchLinkMetadata(String(b.url)).catch(() => null);
+      if (meta) {
+        if (!thumbnailUrl && meta.thumbnail_url) thumbnailUrl = meta.thumbnail_url;
+        if (!faviconUrl && meta.favicon_url) faviconUrl = meta.favicon_url;
+      }
+    }
     const doc = {
       user_id: req.userId,
       folder_id: b.folder_id ? String(b.folder_id) : null,
@@ -145,6 +280,8 @@ router.post("/items", requireUser, async (req, res, next) => {
       content: String(b.content || ""),
       url: String(b.url || ""),
       tags: Array.isArray(b.tags) ? b.tags : [],
+      thumbnail_url: thumbnailUrl,
+      favicon_url: faviconUrl,
       file_path: null,
       updated_at: new Date(),
     };
@@ -166,6 +303,8 @@ router.patch("/items/:itemId", requireUser, async (req, res, next) => {
     if (b.content !== undefined) upd.content = String(b.content);
     if (b.url !== undefined) upd.url = String(b.url);
     if (b.tags !== undefined) upd.tags = Array.isArray(b.tags) ? b.tags : [];
+    if (b.thumbnail_url !== undefined) upd.thumbnail_url = String(b.thumbnail_url || "");
+    if (b.favicon_url !== undefined) upd.favicon_url = String(b.favicon_url || "");
 
     const updated = await db
       .collection("file_items")
