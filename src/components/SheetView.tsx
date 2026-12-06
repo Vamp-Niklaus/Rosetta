@@ -1204,6 +1204,29 @@ function IconLink({ href, icon: Icon }: { href: string; icon: typeof BookOpen })
   );
 }
 
+function detectPlatform(url: string): string {
+  const u = (url || "").toLowerCase();
+  if (u.includes("leetcode.com")) return "LeetCode";
+  if (u.includes("geeksforgeeks.org") || u.includes("gfg")) return "GFG";
+  if (u.includes("naukri.com") || u.includes("codingninjas.com")) return "CodingNinjas";
+  if (u.includes("takeuforward.org")) return "TakeUForward";
+  if (u.includes("lightoj.com")) return "LightOJ";
+  if (u.includes("spoj.com")) return "SPOJ";
+  if (u.includes("codeforces.com")) return "Codeforces";
+  if (u.includes("atcoder.jp")) return "AtCoder";
+  if (u.includes("codechef.com")) return "CodeChef";
+  if (u.includes("cses.fi")) return "CSES";
+  if (u.includes("hackerrank.com")) return "HackerRank";
+  if (u.includes("interviewbit.com")) return "InterviewBit";
+  try {
+    const host = new URL(url.startsWith("http") ? url : `https://${url}`).hostname.replace(/^www\./, "");
+    const name = host.split(".")[0];
+    return name ? name.charAt(0).toUpperCase() + name.slice(1) : "Link";
+  } catch {
+    return "Link";
+  }
+}
+
 function PracticeLinksCell({ problem }: { problem: Problem }) {
   const links = problem.practiceLinks && problem.practiceLinks.length > 0 
     ? problem.practiceLinks 
@@ -1221,17 +1244,23 @@ function PracticeLinksCell({ problem }: { problem: Problem }) {
     <td className="border-r border-[var(--line)] px-1.5 py-2 text-center">
       <div className="flex justify-center gap-1 flex-wrap">
         {links.map((l, i) => {
-          let badge = "L";
+          const plat = l.platform?.trim() || detectPlatform(l.url);
+          const p = plat.toLowerCase();
+          let badge = plat.slice(0, 3).toUpperCase();
           let color = "text-muted-foreground hover:text-[var(--accent-ink)]";
-          const p = (l.platform || "").toLowerCase();
           if (p.includes("leetcode")) { badge = "LC"; color = "text-yellow-600 dark:text-yellow-500 hover:text-yellow-500"; }
           else if (p.includes("gfg") || p.includes("geeks")) { badge = "GFG"; color = "text-green-600 dark:text-green-500 hover:text-green-500"; }
           else if (p.includes("naukri") || p.includes("coding ninjas") || p.includes("codingninjas")) { badge = "CN"; color = "text-orange-600 dark:text-orange-500 hover:text-orange-500"; }
           else if (p.includes("striver") || p.includes("takeuforward")) { badge = "TUF"; color = "text-red-600 dark:text-red-500 hover:text-red-500"; }
-          else badge = (l.platform || "PR").slice(0, 2).toUpperCase();
+          else if (p.includes("lightoj")) { badge = "LOJ"; color = "text-amber-600 dark:text-amber-400 hover:text-amber-500"; }
+          else if (p.includes("spoj")) { badge = "SPOJ"; color = "text-sky-600 dark:text-sky-400 hover:text-sky-500"; }
+          else if (p.includes("codeforces")) { badge = "CF"; color = "text-blue-600 dark:text-blue-400 hover:text-blue-500"; }
+          else if (p.includes("atcoder")) { badge = "AC"; color = "text-slate-600 dark:text-slate-300"; }
+          else if (p.includes("codechef")) { badge = "CC"; color = "text-amber-700 dark:text-amber-400"; }
+          else if (p.includes("cses")) { badge = "CSES"; color = "text-emerald-600 dark:text-emerald-400"; }
 
           return (
-            <a key={i} href={l.url} target="_blank" rel="noreferrer" title={l.platform}
+            <a key={i} href={l.url} target="_blank" rel="noreferrer" title={`${plat}: ${l.url}`}
               className={cn("text-[9px] font-bold px-1 py-0.5 rounded border border-border bg-background transition-colors", color)}>
               {badge}
             </a>
@@ -1340,10 +1369,17 @@ function ProblemModal({
     if (!value.title.trim()) return toast.error("Give the problem a title");
     setSaving(true);
     try {
+      const cleanedLinks = (value.practiceLinks || [])
+        .filter((l) => l.url && l.url.trim())
+        .map((l) => ({
+          platform: l.platform?.trim() || detectPlatform(l.url),
+          url: l.url.trim(),
+        }));
       await onSave({
         ...value,
         category: effectiveCat,
         subtopic: effectiveSubtopic,
+        practiceLinks: cleanedLinks,
       });
       setDraft(null);
     } catch (err: any) {
@@ -1402,33 +1438,53 @@ function ProblemModal({
               </select>
             </Field>
             <div className="sm:col-span-2 space-y-2">
-              <label className="text-xs font-medium text-muted-foreground">Practice links</label>
+              <label className="text-xs font-medium text-muted-foreground">Practice links (Platform + URL)</label>
               {(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : [])).map((l, i) => (
                 <div key={i} className="flex gap-2 items-center">
-                  <input value={l.platform} onChange={(e) => {
-                    const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
-                    links[i].platform = e.target.value;
-                    set({ practiceLinks: links });
-                  }} className={cn(inputCls, "w-1/3")} />
-                  <input value={l.url} onChange={(e) => {
-                    const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
-                    links[i].url = e.target.value;
-                    set({ practiceLinks: links });
-                  }} className={cn(inputCls, "flex-1")} />
-                  <button onClick={() => {
-                    const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
-                    links.splice(i, 1);
-                    set({ practiceLinks: links });
-                  }} className="text-muted-foreground hover:text-destructive p-1 rounded transition-colors">
+                  <input
+                    value={l.platform}
+                    placeholder="Platform (auto)"
+                    onChange={(e) => {
+                      const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
+                      links[i] = { ...links[i], platform: e.target.value };
+                      set({ practiceLinks: links });
+                    }}
+                    className={cn(inputCls, "w-1/3")}
+                  />
+                  <input
+                    value={l.url}
+                    placeholder="https://lightoj.com/problem/..."
+                    onChange={(e) => {
+                      const url = e.target.value;
+                      const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
+                      const autoPlat = !links[i].platform?.trim() && url.trim() ? detectPlatform(url) : links[i].platform;
+                      links[i] = { ...links[i], url, platform: autoPlat };
+                      set({ practiceLinks: links });
+                    }}
+                    className={cn(inputCls, "flex-1")}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
+                      links.splice(i, 1);
+                      set({ practiceLinks: links });
+                    }}
+                    className="text-muted-foreground hover:text-destructive p-1 rounded transition-colors"
+                  >
                     <Trash2 className="size-4" />
                   </button>
                 </div>
               ))}
-              <button onClick={() => {
-                const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
-                links.push({ platform: "", url: "" });
-                set({ practiceLinks: links });
-              }} className="text-[11px] font-medium text-[var(--accent-ink)] hover:underline inline-flex items-center gap-1 mt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
+                  links.push({ platform: "", url: "" });
+                  set({ practiceLinks: links });
+                }}
+                className="text-[11px] font-medium text-[var(--accent-ink)] hover:underline inline-flex items-center gap-1 mt-1"
+              >
                 <Plus className="size-3" /> Add Link
               </button>
             </div>
