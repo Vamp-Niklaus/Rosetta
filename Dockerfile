@@ -7,7 +7,8 @@ COPY src ./src
 COPY public ./public
 RUN npm run build
 
-FROM golang:1.24-alpine AS go-build
+FROM golang:alpine AS go-build
+ENV GOTOOLCHAIN=auto
 WORKDIR /app/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
