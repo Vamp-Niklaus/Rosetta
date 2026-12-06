@@ -75,31 +75,7 @@ router.post("/login", async (req, res, next) => {
     const user = await db.collection("users").findOne({ email });
 
     if (!user || !(await verifyPassword(password, user.hashed_password))) {
-      // Also allow ADMIN_USER + ADMIN_PASSWORD login if configured
-      if (
-        process.env.ADMIN_USER &&
-        process.env.ADMIN_PASSWORD &&
-        safeEq(email, process.env.ADMIN_USER.toLowerCase()) &&
-        safeEq(password, process.env.ADMIN_PASSWORD)
-      ) {
-        let adminDoc = await db.collection("users").findOne({ email: `${process.env.ADMIN_USER.toLowerCase()}@rosetta.local` });
-        if (!adminDoc) {
-          const ins = await db.collection("users").insertOne({
-            email: `${process.env.ADMIN_USER.toLowerCase()}@rosetta.local`,
-            hashed_password: await hashPassword(password),
-            is_verified: true,
-            is_admin: true,
-            created_at: new Date(),
-          });
-          adminDoc = { _id: ins.insertedId };
-        }
-        const uid = String(adminDoc._id);
-        const access_token = createAccessToken(uid);
-        const refresh_token = createRefreshToken(uid);
-        setRefreshCookie(res, refresh_token);
-        return res.json({ access_token, token_type: "bearer", refresh_token });
-      }
-      return res.status(401).json({ detail: "Invalid credentials" });
+      return res.status(401).json({ detail: "Invalid email or password" });
     }
 
     const uid = String(user._id);

@@ -13,9 +13,7 @@ services:
         value: rosetta
       - key: JWT_SECRET
         generateValue: true
-      - key: ADMIN_USER
-        value: king
-      - key: ADMIN_PASSWORD
+      - key: ADMIN_EMAILS
         sync: false
       - key: GROQ_API_KEY
         sync: false

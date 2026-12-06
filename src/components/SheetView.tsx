@@ -1,19 +1,35 @@
 import { useMemo, useState, useEffect } from "react";
 import {
-  Send, Bot, BookOpen, Check, ChevronDown, ChevronRight, ExternalLink, FileText, Pencil, Plus, RotateCcw, Search, Star, Trash2, Youtube,
+  Send, Bot, BookOpen, Check, ChevronDown, ChevronRight, ExternalLink, FileText,
+  Folder, FolderOpen, GripVertical, Pencil, Plus, RotateCcw, Search, Star, Trash2, Youtube,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AnimatePresence } from "framer-motion";
 import { AppShell } from "@/components/AppShell";
 import { ChatBot } from "@/components/ChatBot";
 import { AskDialog, ConfirmDialog } from "@/components/AskDialog";
+import { ResizableSidebar } from "@/components/ResizableSidebar";
 import { type Problem, type Revision, type Status } from "@/lib/types";
 import { SEED, type Difficulty } from "@/lib/seed";
 import { useLocalData, useRefresh } from "@/lib/query";
-import { api, getToken } from "@/lib/api";
+import { api, getToken, type CategoryOut } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CodeEditor } from "@/components/CodeEditor";
+
+const EMPTY_PROBLEMS: Problem[] = [];
+const EMPTY_CATEGORIES: CategoryOut[] = [];
+const EMPTY_SUBTOPICS: any[] = [];
+
+const FOLDER_TINTS = [
+  "bg-[var(--sand)] text-[var(--ink)]",
+  "bg-[var(--violet)] text-[var(--ink)]",
+  "bg-[var(--green)] text-[var(--ink)]",
+  "bg-[var(--orange)] text-[var(--ink)]",
+  "bg-[var(--blue)] text-[var(--ink)]",
+  "bg-[var(--mint)] text-[var(--ink)]",
+  "bg-[var(--red)] text-[var(--ink)]",
+];
 
 type SheetAction = {
   op: "add" | "update" | "delete";
@@ -31,9 +47,9 @@ type SheetAction = {
 
 const KEY = ["problems"];
 const DIFF_CLASS: Record<string, string> = {
-  Easy: "bg-success/15 text-success",
-  Medium: "bg-warning/15 text-warning",
-  Hard: "bg-destructive/15 text-destructive",
+  Easy: "bg-[var(--mint)] text-[var(--ink)]",
+  Medium: "bg-[var(--orange)] text-[var(--ink)]",
+  Hard: "bg-[var(--red)] text-[var(--ink)]",
 };
 const REVISIONS: Revision[] = ["Unrevised", "Rev 1", "Rev 2", "Mastered"];
 
@@ -83,19 +99,19 @@ const emptyProblem = (category: string, subtopic: string): Problem => ({
 });
 
 export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
-  const { data: rawProblems = [], isPending } = useLocalData(KEY, async () => {
+  const { data: rawProblems = EMPTY_PROBLEMS, isPending } = useLocalData(KEY, async () => {
     const list = await api.problems.list({ deleted: false });
     return list.map(normalizeProblem);
   });
   const problems = rawProblems;
-  const { data: trashedProblems = [] } = useLocalData(["trashedProblems"], async () => {
+  const { data: trashedProblems = EMPTY_PROBLEMS } = useLocalData(["trashedProblems"], async () => {
     const list = await api.problems.list({ deleted: true });
     return list.map(normalizeProblem);
   });
-  const { data: dbCategories = [] } = useLocalData(["categories"], async () => {
+  const { data: dbCategories = EMPTY_CATEGORIES } = useLocalData(["categories"], async () => {
     return api.sections.listCategories();
   });
-  const { data: dbSubtopics = [] } = useLocalData(["subtopics"], async () => {
+  const { data: dbSubtopics = EMPTY_SUBTOPICS } = useLocalData(["subtopics"], async () => {
     const cats = await api.sections.listCategories();
     const subArrays = await Promise.all(
       cats.map((c) => api.sections.listSubtopics(c.id).catch(() => []))
@@ -146,6 +162,17 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
     }
   }, [uiState, mode]);
 
+  const [catOrder, setCatOrder] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const saved = localStorage.getItem(`crate_cat_order_${mode}`);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dragCat, setDragCat] = useState<string | null>(null);
+
   const categories = useMemo(() => {
     const catNames = new Set<string>();
     rawProblems.forEach(p => {
@@ -157,14 +184,21 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
     dbCategories.forEach(c => catNames.add(c.name));
 
     const list = Array.from(catNames);
-    if (editMode) return list;
+    const filtered = editMode
+      ? list
+      : list.filter(c => {
+          const activeCount = rawProblems.filter(p => (p.category === c || (p as any).section === c) && !p.deleted).length;
+          return activeCount > 0 || cat === c;
+        });
 
-    // Filter out sections with 0 active problems
-    return list.filter(c => {
-      const activeCount = rawProblems.filter(p => (p.category === c || (p as any).section === c) && !p.deleted).length;
-      return activeCount > 0 || cat === c;
+    if (catOrder.length === 0) return filtered;
+    const rank = new Map(catOrder.map((name, idx) => [name, idx]));
+    return [...filtered].sort((a, b) => {
+      const ra = rank.has(a) ? rank.get(a)! : Number.MAX_SAFE_INTEGER;
+      const rb = rank.has(b) ? rank.get(b)! : Number.MAX_SAFE_INTEGER;
+      return ra - rb;
     });
-  }, [dbCategories, rawProblems, editMode, cat]);
+  }, [dbCategories, rawProblems, editMode, cat, catOrder]);
 
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | Status | "starred">("all");
@@ -179,6 +213,10 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
   const [deletingSubtopic, setDeletingSubtopic] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [openTreeCats, setOpenTreeCats] = useState<Record<string, boolean>>({});
+  const [activeGroupFocus, setActiveGroupFocus] = useState<string>("");
+  const [dragProbId, setDragProbId] = useState<string | number | null>(null);
 
   useEffect(() => {
     if (categories.length > 0 && (!cat || !categories.includes(cat))) {
@@ -222,11 +260,50 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
     if (patch.category !== undefined) payload.category = patch.category;
     if (patch.subtopic !== undefined) payload.subtopic = patch.subtopic;
     if (patch.difficulty !== undefined) payload.difficulty = patch.difficulty;
+    if (patch.order !== undefined) payload.order = patch.order;
     if (patch.articleUrl !== undefined) payload.article_url = patch.articleUrl;
     if (patch.youtubeUrl !== undefined) payload.youtube_url = patch.youtubeUrl;
     if (patch.practiceLinks !== undefined) payload.practice_links = patch.practiceLinks;
 
     await api.problems.patch(id, payload);
+    await refresh(KEY);
+  };
+
+  const reorderCategories = (fromName: string, toName: string) => {
+    if (!fromName || !toName || fromName === toName) return;
+    const next = [...categories];
+    const fromIdx = next.indexOf(fromName);
+    const toIdx = next.indexOf(toName);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    setCatOrder(next);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(`crate_cat_order_${mode}`, JSON.stringify(next));
+    }
+    toast.success(`Moved "${fromName}"`);
+  };
+
+  const reorderProblemsInGroup = async (groupRows: Problem[], fromId: string | number, toId: string | number) => {
+    const fromIdx = groupRows.findIndex((r) => String(r.id) === String(fromId));
+    const toIdx = groupRows.findIndex((r) => String(r.id) === String(toId));
+    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+
+    const reordered = [...groupRows];
+    const [moved] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, moved);
+
+    const slots = groupRows.map((r, i) => r.order ?? i + 1).sort((a, b) => a - b);
+    for (let i = 1; i < slots.length; i++) {
+      if (slots[i] <= slots[i - 1]) slots[i] = slots[i - 1] + 1;
+    }
+
+    const patches = reordered
+      .map((item, idx) => ({ item, nextOrder: slots[idx] }))
+      .filter(({ item, nextOrder }) => item.id && item.order !== nextOrder);
+
+    if (patches.length === 0) return;
+    await Promise.all(patches.map(({ item, nextOrder }) => api.problems.patch(item.id!, { order: nextOrder })));
     await refresh(KEY);
   };
 
@@ -279,307 +356,511 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
   const done = inCat.filter((p) => p.status === "done").length;
   const pct = inCat.length ? Math.round((done / inCat.length) * 100) : 0;
 
-  return (
-    <AppShell>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {mode === "dsa" ? "DSA Sheet" : "Algo Sheet"}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {mode === "dsa"
-              ? `${problems.length} problems grouped by topic and subtopic.`
-              : "Same problems, grouped by the algorithms you tagged them with."}
-          </p>
+  const totalDone = useMemo(() => problems.filter((p) => p.status === "done").length, [problems]);
+  const totalPct = problems.length ? Math.round((totalDone / problems.length) * 100) : 0;
+
+  const categoryStats = useMemo(() => {
+    const map = new Map<string, { total: number; done: number; groups: Array<{ name: string; total: number; done: number }> }>();
+    for (const cName of categories) {
+      const catProbs = problems.filter((p) => p.category === cName);
+      const groupMap = new Map<string, { total: number; done: number }>();
+      for (const p of catProbs) {
+        const keys = mode === "dsa" ? [p.subtopic || "General"] : (p.algos?.length ? p.algos : []);
+        for (const k of keys) {
+          if (mode === "algo" && (!k || k === "Untagged")) continue;
+          const prev = groupMap.get(k) || { total: 0, done: 0 };
+          prev.total += 1;
+          if (p.status === "done") prev.done += 1;
+          groupMap.set(k, prev);
+        }
+      }
+      map.set(cName, {
+        total: catProbs.length,
+        done: catProbs.filter((p) => p.status === "done").length,
+        groups: Array.from(groupMap.entries()).map(([name, counts]) => ({ name, ...counts })),
+      });
+    }
+    return map;
+  }, [categories, problems, mode]);
+
+  const jumpToGroup = (cName: string, groupName: string) => {
+    if (cat !== cName) handleSelectCategory(cName);
+    setActiveGroupFocus(groupName);
+    setCollapsedGroups((prev) => ({ ...prev, [groupName]: false }));
+    setDrawerOpen(false);
+    setTimeout(() => {
+      const el = document.getElementById(`sheet-group-${encodeURIComponent(groupName)}`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  };
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col">
+      {/* Sidebar header matching Syntax Book */}
+      <div className="flex items-center justify-between border-b border-[var(--line)] px-3.5 py-3">
+        <div className="flex items-center gap-2">
+          <Folder className="size-4 text-[var(--ink)]" />
+          <span className="text-[12.5px] font-extrabold uppercase tracking-wider text-[var(--ink)]">
+            {mode === "dsa" ? "DSA Topics" : "Algo Topics"}
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              className="h-9 w-52 rounded-md border border-border bg-card pl-8 pr-3 text-sm outline-none focus:border-primary"
-            />
-          </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-            className="h-9 rounded-md border border-border bg-card px-2 text-sm outline-none focus:border-primary"
-          >
-            <option value="all">All</option>
-            <option value="done">Solved</option>
-            <option value="progress">In progress</option>
-            <option value="unsolved">Unsolved</option>
-            <option value="starred">Starred</option>
-          </select>
-          <button
-            onClick={() => setEditing(emptyProblem(cat, subtopics[0] ?? "General"))}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-          >
-            <Plus className="size-4" /> Problem
-          </button>
-          <button
-            onClick={() => setEditMode((prev) => !prev)}
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-sm transition-colors",
-              editMode 
-                ? "border-primary bg-primary/10 text-primary" 
-                : "border-border text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <Pencil className="size-4" /> Edit Mode
-          </button>
-          <button
-            onClick={() => setChatOpen((o) => !o)}
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-sm",
-              chatOpen ? "border-accent text-accent" : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Bot className="size-4" /> Assistant
-          </button>
-          {mode !== "algo" && trashedProblems.length > 0 && (
-            <button
-              onClick={() => setTrashOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-3 text-sm font-medium text-destructive hover:bg-destructive/20"
-            >
-              <Trash2 className="size-4" /> Trash ({trashedProblems.length})
-            </button>
-          )}
-        </div>
+        <span className="text-[11px] font-semibold text-[var(--muted-ink)] tabular-nums">
+          {categories.length} topics · {problems.length}
+        </span>
       </div>
 
-      <div className="mt-5 flex flex-wrap gap-1.5 border-b border-border pb-3">
-        {categories.map((c) => {
-          const rows = problems.filter((p) => p.category === c);
-          const d = rows.filter((p) => p.status === "done").length;
+      {/* Collapsible color-coded folder tree with drag-and-drop reorder */}
+      <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-1">
+        {categories.map((c, idx) => {
+          const stats = categoryStats.get(c) || { total: 0, done: 0, groups: [] };
+          const isCurr = cat === c;
+          const isOpen = openTreeCats[c] ?? isCurr;
+          const tint = FOLDER_TINTS[idx % FOLDER_TINTS.length];
+          const num = String(idx + 1).padStart(2, "0");
+
           return (
-            <button
+            <div
               key={c}
-              onClick={() => handleSelectCategory(c)}
               className={cn(
-                "rounded-md px-3 py-1.5 font-mono text-xs uppercase tracking-wide transition-colors",
-                cat === c
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                "select-none rounded-[8px] transition-opacity",
+                dragCat === c && "opacity-50",
               )}
+              draggable
+              onDragStart={() => setDragCat(c)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragCat && dragCat !== c) reorderCategories(dragCat, c);
+                setDragCat(null);
+              }}
+              onDragEnd={() => setDragCat(null)}
             >
-              {c}
-              <span className="ml-1.5 opacity-70">
-                {d}/{rows.length}
-              </span>
-            </button>
+              <button
+                onClick={() => {
+                  const nextOpen = !isOpen;
+                  setOpenTreeCats((prev) => ({ ...prev, [c]: nextOpen }));
+                  if (!isCurr) {
+                    handleSelectCategory(c);
+                    setActiveGroupFocus("");
+                    setOpenTreeCats((prev) => ({ ...prev, [c]: true }));
+                  }
+                }}
+                className={cn(
+                  "group flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12px] font-bold transition-colors",
+                  isCurr ? "bg-[var(--paper-2)] text-[var(--ink)]" : "text-[var(--ink-2)] hover:bg-[var(--paper-2)]/70",
+                )}
+                title="Click to select/expand · Drag to reorder"
+              >
+                {isOpen ? (
+                  <ChevronDown className="size-3.5 shrink-0 text-[var(--muted-ink)]" />
+                ) : (
+                  <ChevronRight className="size-3.5 shrink-0 text-[var(--muted-ink)]" />
+                )}
+                <span className={cn("grid size-5 shrink-0 place-items-center rounded-[5px] border border-[var(--ink)]/50", tint)}>
+                  {isOpen ? <FolderOpen className="size-3" /> : <Folder className="size-3" />}
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {num}. {c}
+                </span>
+                <span className="text-[11px] font-semibold text-[var(--muted-ink)] tabular-nums">
+                  {stats.done}/{stats.total}
+                </span>
+              </button>
+
+              {stats.groups.length > 0 && (
+                <div
+                  className={cn(
+                    "grid transition-[grid-template-rows] duration-200 ease-out",
+                    isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+                  )}
+                >
+                  <div className="overflow-hidden">
+                    <div className="tree-branch my-1 space-y-0.5 py-0.5">
+                      {stats.groups.map((g) => {
+                        const isFocused = isCurr && activeGroupFocus === g.name;
+                        return (
+                          <button
+                            key={g.name}
+                            onClick={() => jumpToGroup(c, g.name)}
+                            className={cn(
+                              "tree-leaf flex w-full items-center justify-between gap-2 rounded-[7px] px-2 py-1 text-left text-[11.5px] transition-all",
+                              isFocused
+                                ? "btn-pop bg-[var(--green)] font-bold text-[var(--ink)]"
+                                : "font-medium text-[var(--muted-ink)] hover:bg-[var(--paper-2)] hover:text-[var(--ink)]",
+                            )}
+                          >
+                            <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                            <span className="shrink-0 text-[10.5px] tabular-nums opacity-75">
+                              {g.done}/{g.total}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           );
         })}
+
         <button
           onClick={() => setAddingSection(true)}
-          className="rounded-md px-3 py-1.5 font-mono text-xs uppercase tracking-wide text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-[8px] border border-dashed border-[var(--line-strong)] py-1.5 text-xs font-semibold text-[var(--muted-ink)] hover:border-[var(--ink)] hover:text-[var(--ink)]"
         >
-          <Plus className="inline size-3 mr-1" /> Add Section
+          <Plus className="size-3.5" /> Add Section
         </button>
       </div>
 
-      {categories.length === 0 ? (
-        <div className="mt-8 text-center p-12 border border-dashed border-border rounded-lg bg-card/50">
-          <p className="text-muted-foreground mb-2 font-medium">Your problem set is currently empty.</p>
-          <p className="text-xs text-muted-foreground mb-6">Create your own custom sections to get started.</p>
-          <div className="flex items-center justify-center gap-3">
-            <button
-              onClick={() => setAddingSection(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border px-4 text-sm font-medium text-foreground hover:bg-secondary"
-            >
-              <Plus className="size-4" /> Add Section
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="mt-4 rounded-lg border border-border bg-card p-4">
-            <div className="flex items-center justify-between text-sm">
-              <div className="flex w-full items-center gap-3">
-                <span className="font-bold text-lg text-primary">{cat} progress</span>
-            {editMode && (
-              <div className="ml-auto flex items-center gap-2 pr-4">
-                <button
-                  onClick={() => setAddingSubtopic(true)}
-                  className="rounded border border-border bg-secondary px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent/20 hover:border-accent transition-colors"
-                >
-                  <Plus className="inline size-3 mr-1" /> Add sub section
-                </button>
-                <button
-                  onClick={() => setRenamingSection(true)}
-                  className="rounded border border-border bg-secondary px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent/20 hover:border-accent transition-colors"
-                >
-                  Rename
-                </button>
-                <button
-                  onClick={() => setDeletingSection(true)}
-                  className="rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors"
-                >
-                  Delete Section
-                </button>
-              </div>
-            )}
-          </div>
-          <span className="shrink-0 font-mono text-muted-foreground">
-            {done}/{inCat.length} solved · {pct}%
+      {/* Bottom overall progress dock */}
+      <div className="border-t border-[var(--line)] bg-[var(--paper-2)] p-3">
+        <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--muted-ink)]">
+          <span>Overall Progress</span>
+          <span className="text-[var(--ink)] tabular-nums">
+            {totalDone}/{problems.length} · {totalPct}%
           </span>
         </div>
-        <div className="mt-2 h-2 w-full overflow-hidden rounded-none bg-secondary">
+        <div className="mt-2 h-2 w-full overflow-hidden rounded-full border border-[var(--ink)]/30 bg-[var(--sheet)]">
           <div
-            className="h-full rounded-none bg-primary transition-all"
-            style={{ width: `${pct}%` }}
+            className="h-full bg-[var(--accent-ink)] transition-all"
+            style={{ width: `${totalPct}%` }}
           />
         </div>
       </div>
+    </div>
+  );
 
+  return (
+    <AppShell
+      fullBleed
+      hasSidebar
+      onToggleMobileDrawer={() => setDrawerOpen((d) => !d)}
+    >
+      <div className="flex min-h-[calc(100vh-3.5rem)] w-full">
+        <ResizableSidebar
+          storageKey={`rosetta_sheet_sidebar_${mode}`}
+          defaultWidth={304}
+          minWidth={230}
+          maxWidth={480}
+          drawerOpen={drawerOpen}
+          onCloseDrawer={() => setDrawerOpen(false)}
+        >
+          {sidebarContent}
+        </ResizableSidebar>
 
-
-      {isPending && <p className="mt-6 text-sm text-muted-foreground">Loading your sheet…</p>}
-
-      <div className="mt-6 space-y-8">
-        {grouped.map(([group, rows]) => {
-          const sd = rows.filter((r) => r.status === "done").length;
-          return (
-            <section key={group} className="rounded-xl border border-border/50 bg-card/30 p-2 shadow-sm">
-              <div className="mb-2 flex items-center justify-between">
-                <div className="flex w-full items-center gap-3">
-                  <button 
-                    onClick={() => handleToggleCollapse(group)}
-                    className="flex items-center gap-2 text-lg font-extrabold uppercase tracking-wide text-primary hover:text-primary/80 transition-colors"
+        <main className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6">
+          <div className="paper-card paper-grid p-4 sm:p-6">
+            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--line)] pb-4">
+              <div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">
+                  {mode === "dsa" ? "DSA Sheet" : "Algo Sheet"}
+                </h1>
+                <p className="text-sm text-[var(--muted-ink)]">
+                  {mode === "dsa"
+                    ? `${problems.length} problems grouped by topic and subtopic · drag rows or folders to reorder.`
+                    : "Same problems, grouped by the algorithms you tagged them with · drag rows or folders to reorder."}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-ink)]" />
+                  <input
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    placeholder="Filter problems..."
+                    className="h-9 w-48 sm:w-56 rounded-[8px] border border-[var(--line-strong)] bg-[var(--sheet)] pl-8 pr-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted-ink)] outline-none focus:border-[var(--ink)]"
+                  />
+                </div>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+                  className="h-9 rounded-[8px] border border-[var(--line-strong)] bg-[var(--sheet)] px-2.5 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--ink)]"
+                >
+                  <option value="all">All</option>
+                  <option value="done">Solved</option>
+                  <option value="progress">In progress</option>
+                  <option value="unsolved">Unsolved</option>
+                  <option value="starred">Starred</option>
+                </select>
+                <button
+                  onClick={() => setEditing(emptyProblem(cat, subtopics[0] ?? "General"))}
+                  className="btn-pop inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-[var(--green)] px-3 text-sm font-bold text-[var(--ink)]"
+                >
+                  <Plus className="size-4" /> Problem
+                </button>
+                <button
+                  onClick={() => setEditMode((prev) => !prev)}
+                  className={cn(
+                    "inline-flex h-9 items-center gap-1.5 rounded-[8px] border px-3 text-sm font-semibold transition-colors",
+                    editMode
+                      ? "btn-pop border-[var(--ink)] bg-[var(--sand)] text-[var(--ink)]"
+                      : "border-[var(--line-strong)] bg-[var(--sheet)] text-[var(--muted-ink)] hover:text-[var(--ink)]",
+                  )}
+                >
+                  <Pencil className="size-4" /> Edit Mode
+                </button>
+                <button
+                  onClick={() => setChatOpen((o) => !o)}
+                  className={cn(
+                    "inline-flex h-9 items-center gap-1.5 rounded-[8px] border px-3 text-sm font-semibold transition-colors",
+                    chatOpen
+                      ? "btn-pop border-[var(--ink)] bg-[var(--violet)] text-[var(--ink)]"
+                      : "border-[var(--line-strong)] bg-[var(--sheet)] text-[var(--muted-ink)] hover:text-[var(--ink)]",
+                  )}
+                >
+                  <Bot className="size-4" /> Assistant
+                </button>
+                {mode !== "algo" && trashedProblems.length > 0 && (
+                  <button
+                    onClick={() => setTrashOpen(true)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-destructive/40 bg-destructive/10 px-3 text-sm font-semibold text-destructive hover:bg-destructive/20"
                   >
-                    {collapsedGroups[group] ? <ChevronRight className="size-5" /> : <ChevronDown className="size-5" />}
-                    {group}
+                    <Trash2 className="size-4" /> Trash ({trashedProblems.length})
                   </button>
-                  {editMode && (
-                    <div className="ml-auto flex items-center gap-2 pr-4">
-                      <button
-                        onClick={() => setRenamingSubtopic(group)}
-                        className="rounded border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent/20 hover:border-accent"
-                      >
-                        Rename
-                      </button>
-                      <button
-                        onClick={() => setDeletingSubtopic(group)}
-                        className="rounded border border-destructive/30 bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors"
-                      >
-                        Delete
-                      </button>
+                )}
+              </div>
+            </div>
+
+            {categories.length === 0 ? (
+              <div className="mt-8 text-center p-12 border border-dashed border-[var(--line-strong)] rounded-lg bg-[var(--sheet)]">
+                <p className="text-[var(--ink)] mb-2 font-semibold">Your problem set is currently empty.</p>
+                <p className="text-xs text-[var(--muted-ink)] mb-6">Create your own custom sections to get started.</p>
+                <div className="flex items-center justify-center gap-3">
+                  <button
+                    onClick={() => setAddingSection(true)}
+                    className="btn-pop inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-[var(--green)] px-4 text-sm font-bold text-[var(--ink)]"
+                  >
+                    <Plus className="size-4" /> Add Section
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="mt-4 rounded-[10px] border border-[var(--line-strong)] bg-[var(--sheet)] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <div className="flex flex-1 items-center gap-3">
+                      <span className="font-extrabold text-lg text-[var(--accent-ink)]">{cat} progress</span>
+                      {editMode && (
+                        <div className="ml-auto flex items-center gap-2 pr-2">
+                          <button
+                            onClick={() => setAddingSubtopic(true)}
+                            className="rounded-[7px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--green)] transition-colors"
+                          >
+                            <Plus className="inline size-3 mr-1" /> Add sub section
+                          </button>
+                          <button
+                            onClick={() => setRenamingSection(true)}
+                            className="rounded-[7px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--sand)] transition-colors"
+                          >
+                            Rename
+                          </button>
+                          <button
+                            onClick={() => setDeletingSection(true)}
+                            className="rounded-[7px] border border-destructive/30 bg-destructive/10 px-2.5 py-1 text-xs font-semibold text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors"
+                          >
+                            Delete Section
+                          </button>
+                        </div>
+                      )}
                     </div>
+                    <span className="shrink-0 font-mono text-xs font-bold text-[var(--ink)]">
+                      {done}/{inCat.length} solved · {pct}%
+                    </span>
+                  </div>
+                  <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full border border-[var(--ink)]/25 bg-[var(--paper-2)]">
+                    <div
+                      className="h-full bg-[var(--accent-ink)] transition-all"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {isPending && <p className="mt-6 text-sm text-[var(--muted-ink)]">Loading your sheet…</p>}
+
+                <div className="mt-6 space-y-6">
+                  {grouped.map(([group, rows]) => {
+                    const sd = rows.filter((r) => r.status === "done").length;
+                    return (
+                      <section
+                        key={group}
+                        id={`sheet-group-${encodeURIComponent(group)}`}
+                        className="rounded-[12px] border border-[var(--line-strong)] bg-[var(--sheet)] p-3 sm:p-4 shadow-sm"
+                      >
+                        <div className="mb-2 flex items-center justify-between">
+                          <div className="flex w-full items-center gap-3">
+                            <button
+                              onClick={() => handleToggleCollapse(group)}
+                              className="flex items-center gap-2 text-base sm:text-lg font-extrabold uppercase tracking-wide text-[var(--ink)] hover:text-[var(--accent-ink)] transition-colors"
+                            >
+                              {collapsedGroups[group] ? <ChevronRight className="size-5" /> : <ChevronDown className="size-5" />}
+                              {group}
+                            </button>
+                            {editMode && (
+                              <div className="ml-auto flex items-center gap-2 pr-4">
+                                <button
+                                  onClick={() => setRenamingSubtopic(group)}
+                                  className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--sand)]"
+                                >
+                                  Rename
+                                </button>
+                                <button
+                                  onClick={() => setDeletingSubtopic(group)}
+                                  className="rounded-[6px] border border-destructive/30 bg-destructive/10 px-2 py-0.5 text-[11px] font-semibold text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                          <span className="shrink-0 font-mono text-sm font-bold text-[var(--muted-ink)]">
+                            {sd}/{rows.length}
+                          </span>
+                        </div>
+
+                        {!collapsedGroups[group] && (
+                          <div className="mt-3 overflow-x-auto rounded-[10px] border border-[var(--line-strong)] bg-[var(--sheet)]">
+                            <table className="w-full min-w-[980px] text-sm">
+                              <thead className="bg-[var(--paper-2)] text-xs uppercase text-[var(--ink)]">
+                                <tr>
+                                  <th className="w-9 border-r border-[var(--line)] p-2.5 text-center" aria-label="Drag to reorder" />
+                                  <th className="w-14 border-r border-[var(--line)] p-3 text-center font-extrabold">Done</th>
+                                  <th className="w-12 border-r border-[var(--line)] p-3 text-center text-base font-extrabold" aria-label="Starred">★</th>
+                                  <th className="border-r border-[var(--line)] p-3 text-left font-extrabold">Problem</th>
+                                  <th className="w-20 border-r border-[var(--line)] p-3 text-center font-extrabold">Article</th>
+                                  <th className="w-20 border-r border-[var(--line)] p-3 text-center font-extrabold">Video</th>
+                                  <th className="w-24 border-r border-[var(--line)] p-3 text-center font-extrabold">Practice</th>
+                                  <th className="w-20 border-r border-[var(--line)] p-3 text-center font-extrabold">Note</th>
+                                  <th className="w-28 border-r border-[var(--line)] p-3 text-left font-extrabold">Difficulty</th>
+                                  <th className="w-32 border-r border-[var(--line)] p-3 text-left font-extrabold">Revision</th>
+                                  <th className="w-20 p-3 text-center font-extrabold">Edit</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {rows.map((p) => (
+                                  <tr
+                                    key={`${group}-${p.id}`}
+                                    draggable={Boolean(p.id)}
+                                    onDragStart={() => setDragProbId(p.id ?? null)}
+                                    onDragOver={(e) => e.preventDefault()}
+                                    onDrop={(e) => {
+                                      e.preventDefault();
+                                      if (dragProbId && p.id && dragProbId !== p.id) {
+                                        reorderProblemsInGroup(rows, dragProbId, p.id);
+                                      }
+                                      setDragProbId(null);
+                                    }}
+                                    onDragEnd={() => setDragProbId(null)}
+                                    className={cn(
+                                      "border-t border-[var(--line)] odd:bg-[var(--sheet)] even:bg-[var(--paper-2)]/55 hover:bg-[var(--violet)]/35 transition-colors",
+                                      dragProbId === p.id && "opacity-45",
+                                    )}
+                                  >
+                                    <td
+                                      className="border-r border-[var(--line)] p-2 text-center text-[var(--muted-ink)] cursor-grab active:cursor-grabbing hover:text-[var(--ink)]"
+                                      title="Drag row to reorder"
+                                    >
+                                      <GripVertical className="mx-auto size-4" />
+                                    </td>
+                                    <td className="border-r border-[var(--line)] p-3 text-center">
+                                      <button
+                                        onClick={() =>
+                                          update(p.id!, { status: p.status === "done" ? "unsolved" : "done" })
+                                        }
+                                        className={cn(
+                                          "mx-auto grid size-6 place-items-center rounded border-2 transition-colors",
+                                          p.status === "done"
+                                            ? "border-[var(--success-ink)] bg-[var(--mint)] text-[var(--ink)]"
+                                            : "border-[var(--line-strong)] text-transparent hover:border-[var(--ink)]",
+                                        )}
+                                      >
+                                        <Check className="size-3.5" />
+                                      </button>
+                                    </td>
+                                    <td className="border-r border-[var(--line)] p-3 text-center">
+                                      <button aria-label={p.starred ? "Remove star" : "Star problem"} onClick={() => update(p.id!, { starred: p.starred ? 0 : 1 })}>
+                                        <Star
+                                          className={cn(
+                                            "size-5 transition-colors",
+                                            p.starred ? "fill-amber-500 text-amber-500" : "text-[var(--muted-ink)] hover:text-[var(--ink)]",
+                                          )}
+                                        />
+                                      </button>
+                                    </td>
+                                    <td className="border-r border-[var(--line)] p-3">
+                                      <span className={cn("font-bold text-[var(--ink)]", p.status === "done" && "text-[var(--muted-ink)] line-through")}>
+                                        {p.title}
+                                      </span>
+                                    </td>
+                                    <IconLink href={p.articleUrl} icon={BookOpen} />
+                                    <IconLink href={p.youtubeUrl} icon={Youtube} />
+                                    <PracticeLinksCell problem={p} />
+                                    <td className="border-r border-[var(--line)] p-3 text-center">
+                                      <button
+                                        onClick={() => setNoteOf(p)}
+                                        className={cn(
+                                          "inline-flex rounded-[6px] border p-1.5 transition-colors",
+                                          p.note
+                                            ? "border-[var(--ink)] bg-[var(--green)] text-[var(--ink)]"
+                                            : "border-[var(--line-strong)] bg-[var(--sheet)] text-[var(--muted-ink)] hover:text-[var(--ink)]",
+                                        )}
+                                      >
+                                        <FileText className="size-4" />
+                                      </button>
+                                    </td>
+                                    <td className="border-r border-[var(--line)] p-3">
+                                      <span className={cn("inline-flex rounded-[6px] border border-[var(--ink)]/50 px-2 py-0.5 text-xs font-extrabold", DIFF_CLASS[p.difficulty])}>
+                                        {p.difficulty}
+                                      </span>
+                                    </td>
+                                    <td className="border-r border-[var(--line)] p-3">
+                                      <select
+                                        value={p.revision}
+                                        onChange={(e) => update(p.id!, { revision: e.target.value as Revision })}
+                                        className="w-full rounded-[6px] border border-[var(--line-strong)] bg-[var(--sheet)] px-2 py-1.5 text-xs font-bold text-[var(--ink)] outline-none focus:border-[var(--ink)]"
+                                      >
+                                        {REVISIONS.map((r) => (
+                                          <option key={r} value={r}>
+                                            {r}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </td>
+                                    <td className="p-3">
+                                      <div className="flex justify-center gap-2 text-[var(--ink)]">
+                                        <button
+                                          aria-label={`Edit ${p.title}`}
+                                          onClick={() => setEditing(p)}
+                                          className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--sheet)] p-1.5 hover:bg-[var(--sand)]"
+                                        >
+                                          <Pencil className="size-4" />
+                                        </button>
+                                        <button
+                                          aria-label={`Delete ${p.title}`}
+                                          onClick={() => setDeleting(p)}
+                                          className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--sheet)] p-1.5 hover:bg-[var(--red)] hover:text-destructive"
+                                        >
+                                          <Trash2 className="size-4" />
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                  {!isPending && grouped.length === 0 && (
+                    <p className="text-sm text-[var(--muted-ink)]">No problems match those filters.</p>
                   )}
                 </div>
-                <span className="shrink-0 font-mono text-sm font-semibold text-muted-foreground">
-                  {sd}/{rows.length}
-                </span>
-              </div>
-              
-              {!collapsedGroups[group] && (
-                <div className="mt-4 overflow-x-auto rounded-lg border border-border bg-card shadow-inner">
-                <table className="w-full min-w-[980px] text-sm">
-                  <thead className="bg-secondary text-xs uppercase text-secondary-foreground">
-                    <tr>
-                      <th className="w-14 border-r border-border p-3 text-center font-extrabold">Done</th>
-                      <th className="w-12 border-r border-border p-3 text-center text-base font-extrabold" aria-label="Starred">★</th>
-                      <th className="border-r border-border p-3 text-left font-extrabold">Problem</th>
-                      <th className="w-20 border-r border-border p-3 text-center font-extrabold">Article</th>
-                      <th className="w-20 border-r border-border p-3 text-center font-extrabold">Video</th>
-                      <th className="w-24 border-r border-border p-3 text-center font-extrabold">Practice</th>
-                      <th className="w-20 border-r border-border p-3 text-center font-extrabold">Note</th>
-                      <th className="w-28 border-r border-border p-3 text-left font-extrabold">Difficulty</th>
-                      <th className="w-32 border-r border-border p-3 text-left font-extrabold">Revision</th>
-                      <th className="w-20 p-3 text-center font-extrabold">Edit</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((p) => (
-                      <tr key={`${group}-${p.id}`} className="border-t border-border odd:bg-card even:bg-muted hover:bg-accent/30">
-                        <td className="border-r border-border/60 p-3 text-center">
-                          <button
-                            onClick={() =>
-                              update(p.id!, { status: p.status === "done" ? "unsolved" : "done" })
-                            }
-                            className={cn(
-                               "mx-auto grid size-6 place-items-center rounded border-2 transition-colors",
-                              p.status === "done"
-                                ? "border-success bg-success/20 text-success"
-                                : "border-border text-transparent hover:border-primary",
-                            )}
-                          >
-                            <Check className="size-3.5" />
-                          </button>
-                        </td>
-                         <td className="border-r border-border/60 p-3 text-center">
-                           <button aria-label={p.starred ? "Remove star" : "Star problem"} onClick={() => update(p.id!, { starred: p.starred ? 0 : 1 })}>
-                            <Star
-                              className={cn(
-                                 "size-5 transition-colors",
-                              p.starred ? "fill-warning text-warning" : "text-foreground/65 hover:text-foreground",
-                              )}
-                            />
-                          </button>
-                        </td>
-                         <td className="border-r border-border/60 p-3">
-                           <span className={cn("font-bold text-foreground", p.status === "done" && "text-muted-foreground")}>
-                            {p.title}
-                          </span>
-                        </td>
-                        <IconLink href={p.articleUrl} icon={BookOpen} />
-                        <IconLink href={p.youtubeUrl} icon={Youtube} />
-                        <PracticeLinksCell problem={p} />
-                         <td className="border-r border-border/60 p-3 text-center">
-                          <button
-                            onClick={() => setNoteOf(p)}
-                            className={cn(
-                               "inline-flex rounded bg-background p-1.5 ring-1 ring-border",
-                               p.note ? "text-primary" : "text-foreground/70 hover:text-primary",
-                            )}
-                          >
-                            <FileText className="size-4" />
-                          </button>
-                        </td>
-                         <td className="border-r border-border/60 p-3">
-                           <span className={cn("inline-flex rounded border border-current px-2 py-1 text-xs font-extrabold", DIFF_CLASS[p.difficulty])}>
-                            {p.difficulty}
-                          </span>
-                        </td>
-                         <td className="border-r border-border/60 p-3">
-                          <select
-                            value={p.revision}
-                            onChange={(e) => update(p.id!, { revision: e.target.value as Revision })}
-                             className="w-full rounded border-2 border-border bg-background px-2 py-1.5 text-xs font-bold text-foreground outline-none focus:border-primary"
-                          >
-                            {REVISIONS.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                         <td className="p-3">
-                            <div className="flex justify-center gap-2 text-foreground">
-                             <button aria-label={`Edit ${p.title}`} onClick={() => setEditing(p)} className="rounded bg-background p-1 ring-1 ring-border hover:text-primary">
-                              <Pencil className="size-4" />
-                            </button>
-                             <button aria-label={`Delete ${p.title}`} onClick={() => setDeleting(p)} className="rounded bg-background p-1 ring-1 ring-border hover:text-destructive">
-                              <Trash2 className="size-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              )}
-            </section>
-          );
-        })}
-        {!isPending && grouped.length === 0 && (
-          <p className="text-sm text-muted-foreground">No problems match those filters.</p>
-        )}
+              </>
+            )}
+          </div>
+        </main>
       </div>
-      </>
-      )}
 
       <AnimatePresence>
         {chatOpen && (
@@ -890,7 +1171,7 @@ function IconLink({ href, icon: Icon }: { href: string; icon: typeof BookOpen })
           href={href}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex rounded bg-background p-1.5 text-foreground ring-1 ring-border transition-colors hover:text-primary"
+          className="inline-flex rounded bg-background p-1.5 text-foreground ring-1 ring-border transition-colors hover:text-[var(--accent-ink)]"
         >
           <Icon className="size-4" />
         </a>
@@ -919,7 +1200,7 @@ function PracticeLinksCell({ problem }: { problem: Problem }) {
       <div className="flex justify-center gap-1 flex-wrap">
         {links.map((l, i) => {
           let badge = "L";
-          let color = "text-muted-foreground hover:text-primary";
+          let color = "text-muted-foreground hover:text-[var(--accent-ink)]";
           const p = (l.platform || "").toLowerCase();
           if (p.includes("leetcode")) { badge = "LC"; color = "text-yellow-600 dark:text-yellow-500 hover:text-yellow-500"; }
           else if (p.includes("gfg") || p.includes("geeks")) { badge = "GFG"; color = "text-green-600 dark:text-green-500 hover:text-green-500"; }
@@ -1083,7 +1364,7 @@ function ProblemModal({
                 const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
                 links.push({ platform: "", url: "" });
                 set({ practiceLinks: links });
-              }} className="text-[11px] font-medium text-primary hover:underline inline-flex items-center gap-1 mt-1">
+              }} className="text-[11px] font-medium text-[var(--accent-ink)] hover:underline inline-flex items-center gap-1 mt-1">
                 <Plus className="size-3" /> Add Link
               </button>
             </div>
@@ -1221,7 +1502,7 @@ function Assistant({
       </p>
       <div className="mt-3 max-h-64 space-y-2 overflow-y-auto">
         {log.map((m, i) => (
-          <p key={i} className={cn("text-sm", m.role === "you" ? "text-foreground" : "text-accent")}>
+          <p key={i} className={cn("text-sm", m.role === "you" ? "text-foreground" : "text-[var(--accent-ink)]")}>
             <span className="mr-2 font-mono text-[10px] uppercase text-muted-foreground">{m.role}</span>
             {m.text}
           </p>

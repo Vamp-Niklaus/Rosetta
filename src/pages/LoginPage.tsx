@@ -70,10 +70,11 @@ export function LoginPage() {
             <div className="relative">
               <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-ink)]" />
               <input
-                type="text"
+                type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
+                autoComplete="email"
                 required
                 className="w-full rounded-[9px] border border-[var(--line-strong)] bg-[var(--elevated)] py-2.5 pl-9 pr-3 text-xs outline-none focus:border-[var(--ink)]"
               />

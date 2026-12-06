@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { AskDialog, ConfirmDialog } from "@/components/AskDialog";
+import { ResizableSidebar } from "@/components/ResizableSidebar";
 import { api, getToken, type LangKey, type RosettaEntry, type RosettaSection } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -256,48 +257,13 @@ export function RosettaPage() {
       onPickRosettaEntry={(slug, entryId) => pickSection(slug, entryId)}
     >
       <div className="mx-auto flex w-full max-w-[1600px] flex-1 min-h-0">
-        {/* Desktop Left Sidebar */}
-        <aside className="hidden lg:block w-[296px] shrink-0 border-r border-[var(--line-strong)] bg-[var(--paper)] h-[calc(100vh-55px)] sticky top-[55px]">
+        <ResizableSidebar
+          storageKey="rosetta_sidebar_w"
+          drawerOpen={drawerOpen}
+          onCloseDrawer={() => setDrawerOpen(false)}
+        >
           {sidebarContent}
-        </aside>
-
-        {/* Mobile Slide-Out Drawer */}
-        {drawerOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden flex">
-            <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px]" onClick={() => setDrawerOpen(false)} />
-            <div className="relative z-10 flex h-full w-[min(320px,88vw)] flex-col border-r-[1.5px] border-[var(--ink)] bg-[var(--paper)] shadow-2xl">
-              <div className="flex items-center justify-between border-b border-[var(--line)] px-3.5 py-2.5">
-                <span className="text-sm font-extrabold">Navigation</span>
-                <button
-                  onClick={() => setDrawerOpen(false)}
-                  className="grid size-7 place-items-center rounded-[7px] border border-[var(--line-strong)] bg-[var(--elevated)]"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 border-b border-[var(--line)] p-2.5">
-                {[
-                  { to: "/", label: "Rosetta" },
-                  { to: "/dsa", label: "DSA Sheet" },
-                  { to: "/algo", label: "Algo Sheet" },
-                  { to: "/files", label: "Files & Links" },
-                  { to: "/vault", label: "Vault" },
-                  { to: "/journal", label: "Journal" },
-                ].map((n) => (
-                  <Link
-                    key={n.to}
-                    to={n.to}
-                    onClick={() => setDrawerOpen(false)}
-                    className="rounded-[7px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-1.5 text-center text-xs font-semibold"
-                  >
-                    {n.label}
-                  </Link>
-                ))}
-              </div>
-              <div className="flex-1 min-h-0 overflow-hidden">{sidebarContent}</div>
-            </div>
-          </div>
-        )}
+        </ResizableSidebar>
 
         {/* Center Sheet Workspace */}
         <main className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6">

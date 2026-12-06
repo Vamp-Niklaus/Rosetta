@@ -86,28 +86,19 @@ export async function requireRosettaEditor(req, res, next) {
   if (!token) return res.status(401).json({ detail: "Sign in required to edit Rosetta" });
 
   const payload = decodeToken(token);
-  if (!payload) return res.status(401).json({ detail: "Invalid token" });
-
-  // Support legacy Rosetta admin token ({ sub: 'king' })
-  if (payload.sub && payload.sub === process.env.ADMIN_USER) {
-    req.isRosettaAdmin = true;
-    return next();
+  if (!payload || payload.type !== "access" || !ObjectId.isValid(payload.sub)) {
+    return res.status(401).json({ detail: "Invalid token" });
   }
 
-  // Support Crate user token
-  if (payload.type === "access" && ObjectId.isValid(payload.sub)) {
-    const db = getDb();
-    const user = await db.collection("users").findOne({ _id: new ObjectId(payload.sub) });
-    if (!user) return res.status(401).json({ detail: "User not found" });
-    // If ADMIN_EMAILS is configured, restrict to admins; otherwise any verified user who has admin flag or if no ADMIN_EMAILS set allow signed-in owner
-    const adminEmails = (process.env.ADMIN_EMAILS || "").trim();
-    if (adminEmails && !isAdminUserDoc(user)) {
-      return res.status(403).json({ detail: "Only workspace admins can edit public Rosetta docs" });
-    }
-    req.user = user;
-    req.userId = String(user._id);
-    return next();
-  }
+  const db = getDb();
+  const user = await db.collection("users").findOne({ _id: new ObjectId(payload.sub) });
+  if (!user) return res.status(401).json({ detail: "User not found" });
 
-  return res.status(401).json({ detail: "Unauthorized" });
+  const adminEmails = (process.env.ADMIN_EMAILS || "").trim();
+  if (adminEmails && !isAdminUserDoc(user)) {
+    return res.status(403).json({ detail: "Only workspace admins can edit public Rosetta docs" });
+  }
+  req.user = user;
+  req.userId = String(user._id);
+  return next();
 }

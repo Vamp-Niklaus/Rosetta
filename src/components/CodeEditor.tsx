@@ -113,7 +113,7 @@ export function CodeEditor({
     // Strings
     html = html.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/g, '<span class="text-success">$1</span>');
     // Keywords
-    html = html.replace(/\b(const|let|var|function|return|if|else|for|while|do|break|continue|import|export|class|def|public|private|protected|void|int|double|float|bool|string|char|struct|auto|template|typename|std|vector|map|set|include|using|namespace|true|false|null|nullptr|undefined|async|await|try|catch|new|delete)\b/g, '<span class="text-primary font-semibold">$1</span>');
+    html = html.replace(/\b(const|let|var|function|return|if|else|for|while|do|break|continue|import|export|class|def|public|private|protected|void|int|double|float|bool|string|char|struct|auto|template|typename|std|vector|map|set|include|using|namespace|true|false|null|nullptr|undefined|async|await|try|catch|new|delete)\b/g, '<span class="text-[var(--accent-ink)] font-semibold">$1</span>');
     // Numbers
     html = html.replace(/\b(\d+(\.\d+)?)\b/g, '<span class="text-warning">$1</span>');
     // Markdown Headings
