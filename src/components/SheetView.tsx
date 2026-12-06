@@ -929,11 +929,13 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
       <ProblemModal
         problem={editing}
         categories={categories}
+        dbCategories={dbCategories}
+        dbSubtopics={dbSubtopics}
         problems={rawProblems}
         onClose={() => setEditing(null)}
         onSave={async (value) => {
           if (value.id) {
-            await api.problems.patch(String(value.id), {
+            const updated = await api.problems.patch(String(value.id), {
               title: value.title,
               category: value.category,
               subtopic: value.subtopic,
@@ -947,8 +949,19 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
               youtube_url: value.youtubeUrl,
               practice_links: value.practiceLinks,
             });
+            const norm = normalizeProblem(updated);
+            qc.setQueryData<any>(BOOTSTRAP_KEY, (old: any) =>
+              old
+                ? {
+                    ...old,
+                    problems: old.problems.map((p: Problem) =>
+                      String(p.id) === String(norm.id) ? norm : p,
+                    ),
+                  }
+                : old,
+            );
           } else {
-            await api.problems.create({
+            const created = await api.problems.create({
               title: value.title,
               category: value.category,
               subtopic: value.subtopic,
@@ -961,9 +974,20 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
               article_url: value.articleUrl,
               youtube_url: value.youtubeUrl,
               practice_links: value.practiceLinks,
+            });
+            const norm = normalizeProblem(created);
+            qc.setQueryData<any>(BOOTSTRAP_KEY, (old: any) => {
+              if (!old) return old;
+              const hasCat = old.categories?.some((c: any) => c.name === norm.category);
+              return {
+                ...old,
+                problems: [...old.problems, norm],
+                categories: hasCat
+                  ? old.categories
+                  : [...(old.categories || []), { id: `tmp-${norm.category}`, name: norm.category, created_at: new Date().toISOString() }],
+              };
             });
           }
-          await refresh(BOOTSTRAP_KEY);
           setEditing(null);
           toast.success("Problem saved");
         }}
@@ -1261,32 +1285,77 @@ function NoteModal({
 }
 
 function ProblemModal({
-  problem, categories, problems, onClose, onSave,
+  problem, categories, dbCategories, dbSubtopics, problems, onClose, onSave,
 }: {
   problem: Problem | null;
   categories: string[];
+  dbCategories: CategoryOut[];
+  dbSubtopics: { id: string; categoryId: string; name: string }[];
   problems: Problem[];
   onClose: () => void;
-  onSave: (value: Problem) => void;
+  onSave: (value: Problem) => Promise<void> | void;
 }) {
   const [draft, setDraft] = useState<Problem | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setDraft(problem);
+    setSaving(false);
+  }, [problem]);
+
   const value = draft ?? problem;
   const set = (patch: Partial<Problem>) => value && setDraft({ ...value, ...patch });
 
-  const availableSubtopics = useMemo(() => {
-    if (!value) return [];
+  const getSubtopicsForCat = (catName: string) => {
     const st = new Set<string>();
+    const catObj = dbCategories.find((c) => c.name === catName);
+    if (catObj) {
+      dbSubtopics.filter((s) => s.categoryId === catObj.id).forEach((s) => st.add(s.name));
+    }
     SEED.forEach((c) => {
-      if (c.key === value.category) c.subtopics.forEach((s) => st.add(s.name));
+      if (c.key === catName) c.subtopics.forEach((s) => st.add(s.name));
     });
-    problems.filter((p) => p.category === value.category).forEach((p) => st.add(p.subtopic));
+    problems.filter((p) => p.category === catName && !p.deleted).forEach((p) => {
+      if (p.subtopic) st.add(p.subtopic);
+    });
     if (st.size === 0) st.add("General");
     return Array.from(st);
-  }, [problems, value?.category]);
+  };
+
+  const effectiveCat = value?.category && categories.includes(value.category)
+    ? value.category
+    : (value?.category || categories[0] || "Uncategorized");
+
+  const availableSubtopics = useMemo(() => {
+    if (!value) return ["General"];
+    return getSubtopicsForCat(effectiveCat);
+  }, [problems, dbCategories, dbSubtopics, effectiveCat, value]);
+
+  const effectiveSubtopic = value?.subtopic && availableSubtopics.includes(value.subtopic)
+    ? value.subtopic
+    : availableSubtopics[0];
+
+  const handleSave = async () => {
+    if (!value || saving) return;
+    if (!value.title.trim()) return toast.error("Give the problem a title");
+    setSaving(true);
+    try {
+      await onSave({
+        ...value,
+        category: effectiveCat,
+        subtopic: effectiveSubtopic,
+      });
+      setDraft(null);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save problem");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
-    <Dialog open={!!problem} onOpenChange={(o) => { if (!o) { setDraft(null); onClose(); } }}>
-      <DialogContent className="max-w-xl" onOpenAutoFocus={() => setDraft(problem)}>
+    <Dialog open={!!problem} onOpenChange={(o) => { if (!o && !saving) { setDraft(null); onClose(); } }}>
+      <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle className="text-base">{problem?.id ? "Edit problem" : "Add problem"}</DialogTitle>
         </DialogHeader>
@@ -1297,14 +1366,10 @@ function ProblemModal({
             </Field>
             <Field label="Section">
               <select 
-                value={value.category} 
+                value={effectiveCat} 
                 onChange={(e) => {
                   const newCat = e.target.value;
-                  const st = new Set<string>();
-                  SEED.forEach((c) => { if (c.key === newCat) c.subtopics.forEach((s) => st.add(s.name)); });
-                  problems.filter((p) => p.category === newCat).forEach((p) => st.add(p.subtopic));
-                  if (st.size === 0) st.add("General");
-                  const subs = Array.from(st);
+                  const subs = getSubtopicsForCat(newCat);
                   set({ category: newCat, subtopic: subs.includes(value.subtopic) ? value.subtopic : subs[0] });
                 }} 
                 className={inputCls}
@@ -1316,7 +1381,7 @@ function ProblemModal({
             </Field>
             <Field label="Subsection">
               <select 
-                value={availableSubtopics.includes(value.subtopic) ? value.subtopic : availableSubtopics[0]} 
+                value={effectiveSubtopic} 
                 onChange={(e) => set({ subtopic: e.target.value })} 
                 className={inputCls}
               >
@@ -1384,16 +1449,20 @@ function ProblemModal({
             </Field>
             <div className="flex justify-end gap-2 sm:col-span-2">
               <button
+                type="button"
+                disabled={saving}
                 onClick={() => { setDraft(null); onClose(); }}
-                className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
+                className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
-                onClick={() => { if (!value.title.trim()) return toast.error("Give the problem a title"); onSave(value); setDraft(null); }}
-                className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
-                Save
+                {saving ? "Saving..." : "Save"}
               </button>
             </div>
           </div>
