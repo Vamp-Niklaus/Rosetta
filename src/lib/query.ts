@@ -27,9 +27,7 @@ export function useLocalData<T>(key: QueryKey, fn: () => Promise<T>) {
 export function useRefresh() {
   const qc = useQueryClient();
   return useCallback(
-    (key: QueryKey) => {
-      qc.invalidateQueries({ queryKey: key });
-    },
+    (key: QueryKey) => qc.invalidateQueries({ queryKey: key }),
     [qc],
   );
 }

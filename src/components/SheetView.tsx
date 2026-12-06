@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Send, Bot, BookOpen, Check, ChevronDown, ChevronRight, ExternalLink, FileText,
   Folder, FolderOpen, GripVertical, Pencil, Plus, RotateCcw, Search, Star, Trash2, Youtube,
@@ -99,6 +100,7 @@ const emptyProblem = (category: string, subtopic: string): Problem => ({
 });
 
 export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
+  const qc = useQueryClient();
   const { data: rawProblems = EMPTY_PROBLEMS, isPending } = useLocalData(KEY, async () => {
     const list = await api.problems.list({ deleted: false });
     return list.map(normalizeProblem);
@@ -265,8 +267,18 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
     if (patch.youtubeUrl !== undefined) payload.youtube_url = patch.youtubeUrl;
     if (patch.practiceLinks !== undefined) payload.practice_links = patch.practiceLinks;
 
-    await api.problems.patch(id, payload);
-    await refresh(KEY);
+    const prev = qc.getQueryData<Problem[]>(KEY);
+    qc.setQueryData<Problem[]>(KEY, (old) =>
+      old ? old.map((item) => (String(item.id) === String(id) ? { ...item, ...patch } : item)) : old,
+    );
+
+    try {
+      await api.problems.patch(id, payload);
+      void refresh(KEY);
+    } catch (err: any) {
+      if (prev) qc.setQueryData(KEY, prev);
+      toast.error(err?.message || "Failed to save update");
+    }
   };
 
   const reorderCategories = (fromName: string, toName: string) => {
@@ -739,8 +751,6 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                                 {rows.map((p) => (
                                   <tr
                                     key={`${group}-${p.id}`}
-                                    draggable={Boolean(p.id)}
-                                    onDragStart={() => setDragProbId(p.id ?? null)}
                                     onDragOver={(e) => e.preventDefault()}
                                     onDrop={(e) => {
                                       e.preventDefault();
@@ -749,20 +759,29 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                                       }
                                       setDragProbId(null);
                                     }}
-                                    onDragEnd={() => setDragProbId(null)}
                                     className={cn(
                                       "border-t border-[var(--line)] odd:bg-[var(--sheet)] even:bg-[var(--paper-2)]/55 hover:bg-[var(--violet)]/35 transition-colors",
                                       dragProbId === p.id && "opacity-45",
                                     )}
                                   >
-                                    <td
-                                      className="border-r border-[var(--line)] p-2 text-center text-[var(--muted-ink)] cursor-grab active:cursor-grabbing hover:text-[var(--ink)]"
-                                      title="Drag row to reorder"
-                                    >
-                                      <GripVertical className="mx-auto size-4" />
+                                    <td className="border-r border-[var(--line)] p-2 text-center">
+                                      <div
+                                        draggable={Boolean(p.id)}
+                                        onDragStart={(e) => {
+                                          setDragProbId(p.id ?? null);
+                                          e.dataTransfer.effectAllowed = "move";
+                                        }}
+                                        onDragEnd={() => setDragProbId(null)}
+                                        className="mx-auto inline-flex cursor-grab active:cursor-grabbing items-center justify-center rounded p-1 text-[var(--muted-ink)] hover:text-[var(--ink)]"
+                                        title="Drag row to reorder"
+                                      >
+                                        <GripVertical className="size-4" />
+                                      </div>
                                     </td>
                                     <td className="border-r border-[var(--line)] p-3 text-center">
                                       <button
+                                        type="button"
+                                        aria-label={p.status === "done" ? `Mark ${p.title} unsolved` : `Mark ${p.title} done`}
                                         onClick={() =>
                                           update(p.id!, { status: p.status === "done" ? "unsolved" : "done" })
                                         }
@@ -777,7 +796,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                                       </button>
                                     </td>
                                     <td className="border-r border-[var(--line)] p-3 text-center">
-                                      <button aria-label={p.starred ? "Remove star" : "Star problem"} onClick={() => update(p.id!, { starred: p.starred ? 0 : 1 })}>
+                                      <button type="button" aria-label={p.starred ? "Remove star" : "Star problem"} onClick={() => update(p.id!, { starred: p.starred ? 0 : 1 })}>
                                         <Star
                                           className={cn(
                                             "size-5 transition-colors",
