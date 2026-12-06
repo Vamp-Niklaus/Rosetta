@@ -3,7 +3,7 @@ services:
     name: rosetta
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm install && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -11,9 +11,13 @@ services:
         sync: false
       - key: MONGODB_DB_NAME
         value: rosetta
+      - key: JWT_SECRET
+        generateValue: true
       - key: ADMIN_USER
         value: king
       - key: ADMIN_PASSWORD
         sync: false
-      - key: JWT_SECRET
-        generateValue: true
+      - key: GROQ_API_KEY
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false

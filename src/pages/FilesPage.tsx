@@ -1,0 +1,651 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronRight, Clipboard, Copy, Download, ExternalLink, FilePlus2, FileText,
+  Folder as FolderIcon, FolderPlus, Image as ImageIcon, Link2, MousePointer,
+  Pencil, Scissors, Search, Trash2, Upload,
+} from "lucide-react";
+import { toast } from "sonner";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AppShell } from "@/components/AppShell";
+import { AskDialog, ConfirmDialog } from "@/components/AskDialog";
+import { FileOverlayModal } from "@/components/FileOverlayModal";
+import { api, downloadFileItem, getToken, type FileItemOut, type FolderOut } from "@/lib/api";
+import { cn, formatExternalUrl } from "@/lib/utils";
+
+const FKEY = ["folders"];
+const IKEY = ["items"];
+
+function typeIcon(type: string) {
+  if (type === "pdf") return <FileText className="mt-0.5 size-4 text-[var(--rust)]" />;
+  if (type === "image") return <ImageIcon className="mt-0.5 size-4 text-emerald-600 dark:text-emerald-400" />;
+  if (type === "link") return <Link2 className="mt-0.5 size-4 text-blue-600 dark:text-blue-400" />;
+  return <FilePlus2 className="mt-0.5 size-4 text-[var(--ink)]" />;
+}
+
+export function FilesPage() {
+  const token = getToken();
+  const qc = useQueryClient();
+  const { data: folders = [] } = useQuery({
+    queryKey: FKEY,
+    queryFn: () => api.folders.list(),
+    staleTime: Infinity,
+    enabled: !!token,
+  });
+  const { data: items = [] } = useQuery({
+    queryKey: IKEY,
+    queryFn: () => api.items.list(),
+    staleTime: Infinity,
+    enabled: !!token,
+  });
+
+  const reload = async () => {
+    await qc.invalidateQueries({ queryKey: FKEY });
+    await qc.invalidateQueries({ queryKey: IKEY });
+  };
+
+  const [current, setCurrent] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [activeOverlayItem, setActiveOverlayItem] = useState<FileItemOut | null>(null);
+  const uploadRef = useRef<HTMLInputElement>(null);
+
+  const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([]);
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const [clipboard, setClipboard] = useState<{
+    mode: "cut" | "copy";
+    folderIds: string[];
+    itemIds: string[];
+  } | null>(null);
+
+  const [askingFolder, setAskingFolder] = useState(false);
+  const [askingLink, setAskingLink] = useState(false);
+  const [askingNote, setAskingNote] = useState(false);
+  const [renamingFolder, setRenamingFolder] = useState<FolderOut | null>(null);
+  const [deletingFolder, setDeletingFolder] = useState<FolderOut | null>(null);
+  const [confirmDeleteSelection, setConfirmDeleteSelection] = useState(false);
+
+  const children = folders.filter((f) => (f.parent_id || null) === current);
+  const contents = items.filter(
+    (i) =>
+      (i.folder_id || null) === current &&
+      (!q || `${i.title} ${(i.tags || []).join(" ")} ${i.url}`.toLowerCase().includes(q.toLowerCase())),
+  );
+
+  const crumbs = useMemo(() => {
+    const path: FolderOut[] = [];
+    let id: string | null = current;
+    while (id != null) {
+      const f = folders.find((x) => x.id === id);
+      if (!f) break;
+      path.unshift(f);
+      id = f.parent_id || null;
+    }
+    return path;
+  }, [current, folders]);
+
+  const clearSelection = () => {
+    setSelectedFolderIds([]);
+    setSelectedItemIds([]);
+  };
+
+  const handleCut = () => {
+    if (!selectedFolderIds.length && !selectedItemIds.length) return;
+    setClipboard({ mode: "cut", folderIds: [...selectedFolderIds], itemIds: [...selectedItemIds] });
+    toast.info("Cut to clipboard");
+  };
+
+  const handleCopy = () => {
+    if (!selectedFolderIds.length && !selectedItemIds.length) return;
+    setClipboard({ mode: "copy", folderIds: [...selectedFolderIds], itemIds: [...selectedItemIds] });
+    toast.info("Copied to clipboard");
+  };
+
+  const handlePaste = async () => {
+    if (!clipboard) return;
+    try {
+      if (clipboard.mode === "cut") {
+        for (const id of clipboard.itemIds) await api.items.patch(id, { folder_id: current });
+        for (const id of clipboard.folderIds) {
+          const fObj = folders.find((f) => f.id === id);
+          if (fObj && id !== current) await api.folders.rename(id, fObj.name, current);
+        }
+        setClipboard(null);
+        toast.success("Moved items here");
+      } else {
+        for (const id of clipboard.itemIds) {
+          const it = items.find((i) => i.id === id);
+          if (it) {
+            await api.items.create({
+              folder_id: current,
+              type: it.type,
+              title: `${it.title} (Copy)`,
+              content: it.content,
+              url: it.url,
+              tags: it.tags,
+            });
+          }
+        }
+        for (const id of clipboard.folderIds) {
+          const f = folders.find((x) => x.id === id);
+          if (f) await api.folders.create(`${f.name} (Copy)`, current);
+        }
+        toast.success("Pasted duplicates");
+      }
+      await reload();
+      clearSelection();
+    } catch {
+      toast.error("Paste failed");
+    }
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        if (selectedFolderIds.length || selectedItemIds.length) { e.preventDefault(); handleCopy(); }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
+        if (selectedFolderIds.length || selectedItemIds.length) { e.preventDefault(); handleCut(); }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+        if (clipboard) { e.preventDefault(); handlePaste(); }
+      } else if (e.key === "Delete") {
+        if (selectedFolderIds.length || selectedItemIds.length) { e.preventDefault(); setConfirmDeleteSelection(true); }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedFolderIds, selectedItemIds, clipboard, current]);
+
+  const handleDropOnFolder = async (e: React.DragEvent, targetId: string | null) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverFolderId(null);
+    try {
+      const raw = e.dataTransfer.getData("application/json");
+      if (!raw) return;
+      const { folderIds = [], itemIds = [] } = JSON.parse(raw) as { folderIds: string[]; itemIds: string[] };
+      for (const id of itemIds) await api.items.patch(id, { folder_id: targetId });
+      for (const id of folderIds) {
+        if (id !== targetId) {
+          const f = folders.find((x) => x.id === id);
+          if (f) await api.folders.rename(id, f.name, targetId);
+        }
+      }
+      await reload();
+      clearSelection();
+      toast.success("Moved successfully");
+    } catch {
+      toast.error("Move failed");
+    }
+  };
+
+  const uploadFile = async (file: File) => {
+    try {
+      await api.items.upload(file, current);
+      await reload();
+      toast.success(`"${file.name}" uploaded`);
+    } catch (e: any) {
+      toast.error(e.message || "Upload failed");
+    }
+  };
+
+  if (!token) {
+    return (
+      <AppShell requireAuth>
+        <div />
+      </AppShell>
+    );
+  }
+
+  const hasSelection = selectedFolderIds.length > 0 || selectedItemIds.length > 0;
+  const selectionCount = selectedFolderIds.length + selectedItemIds.length;
+
+  return (
+    <AppShell>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight">Files &amp; Links</h1>
+          <p className="text-xs text-[var(--muted-ink)]">
+            Directory tree for Markdown notes, bookmarked links, PDFs, and uploads.
+          </p>
+        </div>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-ink)]" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Filter files & links…"
+            className="h-9 w-60 rounded-[9px] border border-[var(--line-strong)] bg-[var(--elevated)] pl-8 pr-3 text-xs outline-none focus:border-[var(--ink)]"
+          />
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[11px] border border-[var(--line-strong)] bg-[var(--sheet)] px-4 py-2.5 text-xs">
+        <div className="flex items-center gap-2 flex-wrap">
+          {hasSelection ? (
+            <>
+              <span className="rounded-full border border-[var(--ink)] bg-[var(--sand)] px-2.5 py-0.5 font-bold">
+                {selectionCount} selected
+              </span>
+              <button onClick={handleCut} className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-1 hover:border-[var(--ink)]">
+                <Scissors className="size-3.5" /> Cut
+              </button>
+              <button onClick={handleCopy} className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-1 hover:border-[var(--ink)]">
+                <Copy className="size-3.5" /> Copy
+              </button>
+              <button onClick={() => setConfirmDeleteSelection(true)} className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--rust)]/50 bg-[var(--red)]/40 px-2.5 py-1 text-[var(--rust)] font-semibold">
+                <Trash2 className="size-3.5" /> Delete
+              </button>
+              <button onClick={clearSelection} className="text-[var(--muted-ink)] hover:text-[var(--ink)] px-1">
+                Clear
+              </button>
+            </>
+          ) : (
+            <span className="text-[var(--muted-ink)] flex items-center gap-1.5">
+              <MousePointer className="size-3.5" /> Select or drag items into folders
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {clipboard && (
+            <button onClick={handlePaste} className="btn-pop inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--violet)] px-3 py-1 font-bold">
+              <Clipboard className="size-3.5" /> Paste ({clipboard.mode})
+            </button>
+          )}
+          <button onClick={() => setAskingFolder(true)} className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-1 font-semibold hover:border-[var(--ink)]">
+            <FolderPlus className="size-3.5" /> Folder
+          </button>
+          <button onClick={() => setAskingNote(true)} className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-1 font-semibold hover:border-[var(--ink)]">
+            <FilePlus2 className="size-3.5" /> Note
+          </button>
+          <button onClick={() => setAskingLink(true)} className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-1 font-semibold hover:border-[var(--ink)]">
+            <Link2 className="size-3.5" /> Link
+          </button>
+          <button onClick={() => uploadRef.current?.click()} className="btn-pop inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--green)] px-3 py-1 font-bold">
+            <Upload className="size-3.5" /> Upload
+          </button>
+          <input
+            ref={uploadRef}
+            type="file"
+            className="hidden"
+            accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.svg,.md,.markdown,.txt"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) uploadFile(f);
+              e.target.value = "";
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="mt-5 grid gap-5 lg:grid-cols-[280px_1fr]" onClick={clearSelection}>
+        {/* Colored Folder Tree Sidebar */}
+        <aside className="paper-card p-3 h-fit" onClick={(e) => e.stopPropagation()}>
+          <div className="mb-2.5 flex items-center justify-between border-b border-[var(--line)] pb-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--muted-ink)]">
+              Directory Tree
+            </span>
+            <button onClick={() => setAskingFolder(true)} className="text-[var(--muted-ink)] hover:text-[var(--ink)]">
+              <FolderPlus className="size-4" />
+            </button>
+          </div>
+
+          <button
+            onClick={() => setCurrent(null)}
+            onDragOver={(e) => { e.preventDefault(); setDragOverFolderId("ROOT"); }}
+            onDragLeave={() => setDragOverFolderId(null)}
+            onDrop={(e) => handleDropOnFolder(e, null)}
+            className={cn(
+              "w-full flex items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-bold transition-all mb-1",
+              current === null ? "btn-pop bg-[var(--green)] text-[var(--ink)]" : "hover:bg-[var(--paper-2)]",
+              dragOverFolderId === "ROOT" && "ring-2 ring-[var(--ink)]",
+            )}
+          >
+            <FolderIcon className="size-4 shrink-0" />
+            <span className="flex-1 truncate">Root</span>
+          </button>
+
+          <FolderTree
+            folders={folders}
+            parentId={null}
+            current={current}
+            onSelect={setCurrent}
+            onDelete={setDeletingFolder}
+            onRename={setRenamingFolder}
+            onDropOnFolder={handleDropOnFolder}
+            dragOverFolderId={dragOverFolderId}
+            setDragOverFolderId={setDragOverFolderId}
+          />
+        </aside>
+
+        {/* Main Directory View */}
+        <section
+          className="paper-card paper-grid p-4 sm:p-5 min-h-[420px]"
+          onClick={(e) => e.stopPropagation()}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => handleDropOnFolder(e, current)}
+        >
+          <div className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-[var(--muted-ink)] border-b border-[var(--line)] pb-3">
+            <button
+              onClick={() => setCurrent(null)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => handleDropOnFolder(e, null)}
+              className="font-bold text-[var(--ink)] hover:underline"
+            >
+              Root
+            </button>
+            {crumbs.map((c) => (
+              <span key={c.id} className="flex items-center gap-1.5">
+                <ChevronRight className="size-3.5" />
+                <button
+                  onClick={() => setCurrent(c.id)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => handleDropOnFolder(e, c.id)}
+                  className="font-bold text-[var(--ink)] hover:underline"
+                >
+                  {c.name}
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {children.map((f) => {
+              const isSelected = selectedFolderIds.includes(f.id);
+              const isDragTarget = dragOverFolderId === f.id;
+              return (
+                <div
+                  key={f.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("application/json", JSON.stringify({ folderIds: [f.id], itemIds: [] }));
+                  }}
+                  onDragOver={(e) => { e.preventDefault(); setDragOverFolderId(f.id); }}
+                  onDragLeave={() => setDragOverFolderId(null)}
+                  onDrop={(e) => handleDropOnFolder(e, f.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedFolderIds((p) => (e.ctrlKey || e.metaKey ? (p.includes(f.id) ? p.filter((x) => x !== f.id) : [...p, f.id]) : [f.id]));
+                    if (!e.ctrlKey && !e.metaKey) setSelectedItemIds([]);
+                  }}
+                  onDoubleClick={() => setCurrent(f.id)}
+                  className={cn(
+                    "group flex items-center justify-between rounded-[11px] border bg-[var(--elevated)] p-3 cursor-pointer select-none transition-all",
+                    isSelected ? "btn-pop bg-[var(--sand)]" : "border-[var(--line-strong)] hover:border-[var(--ink)]",
+                    isDragTarget && "ring-2 ring-[var(--ink)]",
+                  )}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="grid size-7 place-items-center rounded-[7px] border border-[var(--ink)]/40 bg-[var(--sand)]">
+                      <FolderIcon className="size-4" />
+                    </span>
+                    <span className="truncate text-xs font-bold">{f.name}</span>
+                  </div>
+                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <button onClick={(e) => { e.stopPropagation(); setRenamingFolder(f); }} className="p-1 hover:text-[var(--ink)]">
+                      <Pencil className="size-3.5" />
+                    </button>
+                    <button onClick={(e) => { e.stopPropagation(); setDeletingFolder(f); }} className="p-1 text-[var(--rust)]">
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {contents.map((i) => {
+              const isSelected = selectedItemIds.includes(i.id);
+              return (
+                <div
+                  key={i.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("application/json", JSON.stringify({ folderIds: [], itemIds: [i.id] }));
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedItemIds((p) => (e.ctrlKey || e.metaKey ? (p.includes(i.id) ? p.filter((x) => x !== i.id) : [...p, i.id]) : [i.id]));
+                    if (!e.ctrlKey && !e.metaKey) setSelectedFolderIds([]);
+                  }}
+                  onDoubleClick={() => setActiveOverlayItem(i)}
+                  className={cn(
+                    "group flex flex-col justify-between rounded-[11px] border bg-[var(--elevated)] p-3.5 cursor-pointer select-none transition-all",
+                    isSelected ? "btn-pop bg-[var(--green-tile)]" : "border-[var(--line-strong)] hover:border-[var(--ink)]",
+                  )}
+                >
+                  <div>
+                    <div className="flex items-start gap-2.5">
+                      {typeIcon(i.type)}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold">{i.title}</p>
+                        {i.type === "link" ? (
+                          <>
+                            <p className="truncate text-[11px] text-blue-600 dark:text-blue-400 mt-0.5">{i.url}</p>
+                            {i.content && <p className="line-clamp-2 text-[11px] text-[var(--muted-ink)] mt-1">{i.content}</p>}
+                          </>
+                        ) : (
+                          <p className="text-[11px] text-[var(--muted-ink)] uppercase mt-0.5">{i.type}</p>
+                        )}
+                        {i.tags?.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1">
+                            {i.tags.map((t) => (
+                              <span key={t} className="rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2 py-0.5 text-[10px] font-semibold">
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between border-t border-[var(--line)] pt-2 text-[10px] text-[var(--muted-ink)]">
+                    <span>Double-click to open</span>
+                    <div className="flex items-center gap-1">
+                      {i.type === "link" && i.url && (
+                        <a href={formatExternalUrl(i.url)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="p-1 hover:text-[var(--ink)]">
+                          <ExternalLink className="size-3.5" />
+                        </a>
+                      )}
+                      <button onClick={(e) => { e.stopPropagation(); downloadFileItem(i); }} className="p-1 hover:text-[var(--ink)]">
+                        <Download className="size-3.5" />
+                      </button>
+                      <button onClick={(e) => { e.stopPropagation(); setActiveOverlayItem(i); }} className="p-1 hover:text-[var(--ink)]">
+                        <Pencil className="size-3.5" />
+                      </button>
+                      <button
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          await api.items.delete(i.id);
+                          await reload();
+                          toast.success("Deleted");
+                        }}
+                        className="p-1 text-[var(--rust)]"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {children.length === 0 && contents.length === 0 && (
+              <p className="col-span-full py-10 text-center text-xs text-[var(--muted-ink)]">
+                This folder is empty. Create a note, link, folder, or upload a file.
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <FileOverlayModal item={activeOverlayItem} onClose={() => setActiveOverlayItem(null)} onSaved={reload} />
+
+      <AskDialog
+        open={askingFolder}
+        title="Create Folder"
+        fields={[{ name: "name", label: "Folder Name" }]}
+        onCancel={() => setAskingFolder(false)}
+        onSubmit={async (v) => {
+          if (!v.name?.trim()) return;
+          await api.folders.create(v.name.trim(), current);
+          await reload();
+          setAskingFolder(false);
+        }}
+      />
+
+      <AskDialog
+        open={askingNote}
+        title="Create Note"
+        fields={[{ name: "title", label: "Note Title" }]}
+        onCancel={() => setAskingNote(false)}
+        onSubmit={async (v) => {
+          if (!v.title?.trim()) return;
+          const created = await api.items.create({ folder_id: current, type: "note", title: v.title.trim(), content: "", url: "", tags: [] });
+          await reload();
+          setAskingNote(false);
+          setActiveOverlayItem(created);
+        }}
+      />
+
+      <AskDialog
+        open={askingLink}
+        title="Save Link"
+        fields={[
+          { name: "title", label: "Link Title" },
+          { name: "url", label: "URL (e.g. cp-algorithms.com)" },
+          { name: "content", label: "Notes (Optional)" },
+        ]}
+        onCancel={() => setAskingLink(false)}
+        onSubmit={async (v) => {
+          if (!v.title?.trim() || !v.url?.trim()) return;
+          await api.items.create({
+            folder_id: current,
+            type: "link",
+            title: v.title.trim(),
+            content: v.content || "",
+            url: formatExternalUrl(v.url),
+            tags: [],
+          });
+          await reload();
+          setAskingLink(false);
+        }}
+      />
+
+      <AskDialog
+        open={!!renamingFolder}
+        title={`Rename "${renamingFolder?.name}"`}
+        confirmLabel="Save"
+        fields={[{ name: "name", label: "New Name", value: renamingFolder?.name || "" }]}
+        onCancel={() => setRenamingFolder(null)}
+        onSubmit={async (v) => {
+          if (!v.name?.trim() || !renamingFolder) return;
+          await api.folders.rename(renamingFolder.id, v.name.trim());
+          await reload();
+          setRenamingFolder(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={!!deletingFolder}
+        title={`Delete "${deletingFolder?.name}"?`}
+        description="Permanently deletes this folder."
+        onCancel={() => setDeletingFolder(null)}
+        onConfirm={async () => {
+          if (!deletingFolder) return;
+          await api.folders.delete(deletingFolder.id);
+          if (current === deletingFolder.id) setCurrent(null);
+          await reload();
+          setDeletingFolder(null);
+          toast.success("Folder deleted");
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteSelection}
+        title={`Delete ${selectionCount} selected item(s)?`}
+        description="This action is permanent."
+        onCancel={() => setConfirmDeleteSelection(false)}
+        onConfirm={async () => {
+          for (const id of selectedItemIds) await api.items.delete(id);
+          for (const id of selectedFolderIds) await api.folders.delete(id);
+          await reload();
+          clearSelection();
+          setConfirmDeleteSelection(false);
+          toast.success("Deleted selected items");
+        }}
+      />
+    </AppShell>
+  );
+}
+
+function FolderTree({
+  folders,
+  parentId,
+  current,
+  onSelect,
+  onDelete,
+  onRename,
+  onDropOnFolder,
+  dragOverFolderId,
+  setDragOverFolderId,
+}: {
+  folders: FolderOut[];
+  parentId: string | null;
+  current: string | null;
+  onSelect: (id: string) => void;
+  onDelete: (f: FolderOut) => void;
+  onRename: (f: FolderOut) => void;
+  onDropOnFolder: (e: React.DragEvent, targetId: string | null) => void;
+  dragOverFolderId: string | null;
+  setDragOverFolderId: (id: string | null) => void;
+}) {
+  const childFolders = folders.filter((f) => (f.parent_id || null) === parentId);
+  if (childFolders.length === 0) return null;
+
+  return (
+    <ul className="tree-branch space-y-0.5 py-0.5">
+      {childFolders.map((f) => {
+        const isCurrent = current === f.id;
+        const isDragTarget = dragOverFolderId === f.id;
+        return (
+          <li key={f.id}>
+            <div
+              onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setDragOverFolderId(f.id); }}
+              onDragLeave={() => setDragOverFolderId(null)}
+              onDrop={(e) => onDropOnFolder(e, f.id)}
+              className={cn(
+                "tree-leaf group flex items-center gap-1.5 rounded-[7px] px-2 py-1 text-xs cursor-pointer transition-all",
+                isCurrent ? "btn-pop bg-[var(--green)] font-bold" : "text-[var(--ink-2)] hover:bg-[var(--paper-2)]",
+                isDragTarget && "ring-2 ring-[var(--ink)]",
+              )}
+            >
+              <FolderIcon className="size-3.5 shrink-0" />
+              <button onClick={() => onSelect(f.id)} className="flex-1 truncate text-left">
+                {f.name}
+              </button>
+              <button onClick={(e) => { e.stopPropagation(); onRename(f); }} className="opacity-0 group-hover:opacity-100 p-0.5">
+                <Pencil className="size-3" />
+              </button>
+              <button onClick={(e) => { e.stopPropagation(); onDelete(f); }} className="opacity-0 group-hover:opacity-100 p-0.5 text-[var(--rust)]">
+                <Trash2 className="size-3" />
+              </button>
+            </div>
+            <FolderTree
+              folders={folders}
+              parentId={f.id}
+              current={current}
+              onSelect={onSelect}
+              onDelete={onDelete}
+              onRename={onRename}
+              onDropOnFolder={onDropOnFolder}
+              dragOverFolderId={dragOverFolderId}
+              setDragOverFolderId={setDragOverFolderId}
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

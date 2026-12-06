@@ -1,0 +1,1248 @@
+import { useMemo, useState, useEffect } from "react";
+import {
+  Send, Bot, BookOpen, Check, ChevronDown, ChevronRight, ExternalLink, FileText, Pencil, Plus, RotateCcw, Search, Star, Trash2, Youtube,
+} from "lucide-react";
+import { toast } from "sonner";
+import { AnimatePresence } from "framer-motion";
+import { AppShell } from "@/components/AppShell";
+import { ChatBot } from "@/components/ChatBot";
+import { AskDialog, ConfirmDialog } from "@/components/AskDialog";
+import { type Problem, type Revision, type Status } from "@/lib/types";
+import { SEED, type Difficulty } from "@/lib/seed";
+import { useLocalData, useRefresh } from "@/lib/query";
+import { api, getToken } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CodeEditor } from "@/components/CodeEditor";
+
+type SheetAction = {
+  op: "add" | "update" | "delete";
+  title: string;
+  newTitle?: string;
+  category?: string;
+  subtopic?: string;
+  difficulty?: Difficulty;
+  platform?: string;
+  practiceUrl?: string;
+  articleUrl?: string;
+  youtubeUrl?: string;
+  algos?: string[];
+};
+
+const KEY = ["problems"];
+const DIFF_CLASS: Record<string, string> = {
+  Easy: "bg-success/15 text-success",
+  Medium: "bg-warning/15 text-warning",
+  Hard: "bg-destructive/15 text-destructive",
+};
+const REVISIONS: Revision[] = ["Unrevised", "Rev 1", "Rev 2", "Mastered"];
+
+function normalizeProblem(p: any): Problem {
+  const cat = p.category || p.section || "";
+  const sub = p.subtopic || p.subsection || "";
+  const title = p.title || p.problem || "";
+  const practiceLinks = p.practice_links || p.sources || (p.practice_url ? [{ platform: p.platform || "LeetCode", url: p.practice_url }] : []);
+  const algos = p.algos || p.algorithms || [];
+
+  return {
+    id: p.id || p._id,
+    category: cat,
+    subtopic: sub,
+    title: title,
+    platform: p.platform || (practiceLinks?.[0]?.platform ?? "LeetCode"),
+    practiceUrl: p.practice_url || (practiceLinks?.[0]?.url ?? ""),
+    articleUrl: p.article_url || "",
+    youtubeUrl: p.youtube_url || "",
+    practiceLinks: practiceLinks,
+    difficulty: p.difficulty || "Medium",
+    status: p.status || "unsolved",
+    starred: p.starred ? 1 : 0,
+    note: p.note || "",
+    revision: p.revision || "Unrevised",
+    order: p.order || 0,
+    algos: algos,
+    deleted: Boolean(p.deleted),
+  };
+}
+
+const emptyProblem = (category: string, subtopic: string): Problem => ({
+  category,
+  subtopic,
+  title: "",
+  platform: "LeetCode",
+  practiceUrl: "",
+  articleUrl: "",
+  youtubeUrl: "",
+  difficulty: "Medium",
+  status: "unsolved",
+  starred: 0,
+  note: "",
+  revision: "Unrevised",
+  order: Date.now(),
+  algos: [],
+});
+
+export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
+  const { data: rawProblems = [], isPending } = useLocalData(KEY, async () => {
+    const list = await api.problems.list({ deleted: false });
+    return list.map(normalizeProblem);
+  });
+  const problems = rawProblems;
+  const { data: trashedProblems = [] } = useLocalData(["trashedProblems"], async () => {
+    const list = await api.problems.list({ deleted: true });
+    return list.map(normalizeProblem);
+  });
+  const { data: dbCategories = [] } = useLocalData(["categories"], async () => {
+    return api.sections.listCategories();
+  });
+  const { data: dbSubtopics = [] } = useLocalData(["subtopics"], async () => {
+    const cats = await api.sections.listCategories();
+    const subArrays = await Promise.all(
+      cats.map((c) => api.sections.listSubtopics(c.id).catch(() => []))
+    );
+    const allSub: any[] = [];
+    cats.forEach((c, idx) => {
+      subArrays[idx].forEach((s) => allSub.push({ id: s.id, categoryId: s.category_id, name: s.name }));
+    });
+    return allSub;
+  });
+  const { data: uiState } = useLocalData(["ui-state"], async () => {
+    try {
+      return await api.settings.getUIState();
+    } catch {
+      return null;
+    }
+  });
+  const refresh = useRefresh();
+
+  const [editMode, setEditMode] = useState(false);
+  const [cat, setCat] = useState(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem(`crate_cat_${mode}`) || "";
+    }
+    return "";
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return JSON.parse(localStorage.getItem("crate_collapsed_groups") || "{}");
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  });
+
+  // Sync UI state from DB when fetched
+  useEffect(() => {
+    if (uiState) {
+      if (uiState.collapsed_groups) {
+        setCollapsedGroups((prev) => ({ ...prev, ...uiState.collapsed_groups }));
+      }
+      const savedCat = mode === "dsa" ? uiState.selected_category_dsa : uiState.selected_category_algo;
+      if (savedCat) {
+        setCat(savedCat);
+      }
+    }
+  }, [uiState, mode]);
+
+  const categories = useMemo(() => {
+    const catNames = new Set<string>();
+    rawProblems.forEach(p => {
+      if (!p.deleted) {
+        const cName = p.category || (p as any).section;
+        if (cName) catNames.add(cName);
+      }
+    });
+    dbCategories.forEach(c => catNames.add(c.name));
+
+    const list = Array.from(catNames);
+    if (editMode) return list;
+
+    // Filter out sections with 0 active problems
+    return list.filter(c => {
+      const activeCount = rawProblems.filter(p => (p.category === c || (p as any).section === c) && !p.deleted).length;
+      return activeCount > 0 || cat === c;
+    });
+  }, [dbCategories, rawProblems, editMode, cat]);
+
+  const [q, setQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | Status | "starred">("all");
+  const [noteOf, setNoteOf] = useState<Problem | null>(null);
+  const [editing, setEditing] = useState<Problem | null>(null);
+  const [deleting, setDeleting] = useState<Problem | null>(null);
+  const [addingSection, setAddingSection] = useState(false);
+  const [addingSubtopic, setAddingSubtopic] = useState(false);
+  const [renamingSection, setRenamingSection] = useState(false);
+  const [deletingSection, setDeletingSection] = useState(false);
+  const [renamingSubtopic, setRenamingSubtopic] = useState<string | null>(null);
+  const [deletingSubtopic, setDeletingSubtopic] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+
+  useEffect(() => {
+    if (categories.length > 0 && (!cat || !categories.includes(cat))) {
+      const defaultCat = categories[0];
+      setCat(defaultCat);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(`crate_cat_${mode}`, defaultCat);
+      }
+    }
+  }, [categories, cat, mode]);
+
+  const handleSelectCategory = (cName: string) => {
+    setCat(cName);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(`crate_cat_${mode}`, cName);
+    }
+    api.settings.patchUIState({
+      active_mode: mode,
+      [mode === "dsa" ? "selected_category_dsa" : "selected_category_algo"]: cName,
+    }).catch(() => {});
+  };
+
+  const handleToggleCollapse = (groupName: string) => {
+    setCollapsedGroups((prev) => {
+      const updated = { ...prev, [groupName]: !prev[groupName] };
+      if (typeof window !== "undefined") {
+        localStorage.setItem("crate_collapsed_groups", JSON.stringify(updated));
+      }
+      api.settings.patchUIState({ collapsed_groups: updated }).catch(() => {});
+      return updated;
+    });
+  };
+
+  const update = async (id: string | number, patch: Partial<Problem>) => {
+    const payload: any = {};
+    if (patch.status !== undefined) payload.status = patch.status;
+    if (patch.starred !== undefined) payload.starred = Boolean(patch.starred);
+    if (patch.revision !== undefined) payload.revision = patch.revision;
+    if (patch.note !== undefined) payload.note = patch.note;
+    if (patch.title !== undefined) payload.title = patch.title;
+    if (patch.category !== undefined) payload.category = patch.category;
+    if (patch.subtopic !== undefined) payload.subtopic = patch.subtopic;
+    if (patch.difficulty !== undefined) payload.difficulty = patch.difficulty;
+    if (patch.articleUrl !== undefined) payload.article_url = patch.articleUrl;
+    if (patch.youtubeUrl !== undefined) payload.youtube_url = patch.youtubeUrl;
+    if (patch.practiceLinks !== undefined) payload.practice_links = patch.practiceLinks;
+
+    await api.problems.patch(id, payload);
+    await refresh(KEY);
+  };
+
+  const inCat = useMemo(
+    () => rawProblems.filter((p) => (p.category === cat || (p as any).section === cat)).sort((a, b) => a.order - b.order),
+    [rawProblems, cat],
+  );
+  const visible = useMemo(
+    () =>
+      inCat.filter((p) => {
+        if (
+          q &&
+          !`${p.title} ${p.subtopic} ${p.platform} ${(p.algos ?? []).join(" ")}`
+            .toLowerCase()
+            .includes(q.toLowerCase())
+        )
+          return false;
+        if (statusFilter === "starred") return p.starred === 1;
+        if (statusFilter !== "all" && p.status !== statusFilter) return false;
+        return true;
+      }),
+    [inCat, q, statusFilter],
+  );
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, Problem[]>();
+    for (const p of visible) {
+      const keys = mode === "dsa" ? [p.subtopic] : (p.algos?.length ? p.algos : []);
+      for (const k of keys) {
+        if (mode === "algo" && (k === "Untagged" || !k)) continue;
+        if (!map.has(k)) map.set(k, []);
+        map.get(k)!.push(p);
+      }
+    }
+    return [...map.entries()];
+  }, [visible, mode]);
+
+  const subtopics = useMemo(() => {
+    const catObj = dbCategories.find(c => c.name === cat);
+    if (!catObj || !catObj.id) return [];
+    return dbSubtopics.filter(s => s.categoryId === catObj.id).map(s => s.name);
+  }, [dbCategories, dbSubtopics, cat]);
+
+  const allAlgos = useMemo(() => {
+    const set = new Set<string>();
+    rawProblems.forEach((p) => (p.algos ?? []).forEach((a) => set.add(a)));
+    return [...set];
+  }, [rawProblems]);
+
+  const done = inCat.filter((p) => p.status === "done").length;
+  const pct = inCat.length ? Math.round((done / inCat.length) * 100) : 0;
+
+  return (
+    <AppShell>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {mode === "dsa" ? "DSA Sheet" : "Algo Sheet"}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {mode === "dsa"
+              ? `${problems.length} problems grouped by topic and subtopic.`
+              : "Same problems, grouped by the algorithms you tagged them with."}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              className="h-9 w-52 rounded-md border border-border bg-card pl-8 pr-3 text-sm outline-none focus:border-primary"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            className="h-9 rounded-md border border-border bg-card px-2 text-sm outline-none focus:border-primary"
+          >
+            <option value="all">All</option>
+            <option value="done">Solved</option>
+            <option value="progress">In progress</option>
+            <option value="unsolved">Unsolved</option>
+            <option value="starred">Starred</option>
+          </select>
+          <button
+            onClick={() => setEditing(emptyProblem(cat, subtopics[0] ?? "General"))}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            <Plus className="size-4" /> Problem
+          </button>
+          <button
+            onClick={() => setEditMode((prev) => !prev)}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-sm transition-colors",
+              editMode 
+                ? "border-primary bg-primary/10 text-primary" 
+                : "border-border text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <Pencil className="size-4" /> Edit Mode
+          </button>
+          <button
+            onClick={() => setChatOpen((o) => !o)}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-sm",
+              chatOpen ? "border-accent text-accent" : "border-border text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Bot className="size-4" /> Assistant
+          </button>
+          {mode !== "algo" && trashedProblems.length > 0 && (
+            <button
+              onClick={() => setTrashOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-3 text-sm font-medium text-destructive hover:bg-destructive/20"
+            >
+              <Trash2 className="size-4" /> Trash ({trashedProblems.length})
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-5 flex flex-wrap gap-1.5 border-b border-border pb-3">
+        {categories.map((c) => {
+          const rows = problems.filter((p) => p.category === c);
+          const d = rows.filter((p) => p.status === "done").length;
+          return (
+            <button
+              key={c}
+              onClick={() => handleSelectCategory(c)}
+              className={cn(
+                "rounded-md px-3 py-1.5 font-mono text-xs uppercase tracking-wide transition-colors",
+                cat === c
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+              )}
+            >
+              {c}
+              <span className="ml-1.5 opacity-70">
+                {d}/{rows.length}
+              </span>
+            </button>
+          );
+        })}
+        <button
+          onClick={() => setAddingSection(true)}
+          className="rounded-md px-3 py-1.5 font-mono text-xs uppercase tracking-wide text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+        >
+          <Plus className="inline size-3 mr-1" /> Add Section
+        </button>
+      </div>
+
+      {categories.length === 0 ? (
+        <div className="mt-8 text-center p-12 border border-dashed border-border rounded-lg bg-card/50">
+          <p className="text-muted-foreground mb-2 font-medium">Your problem set is currently empty.</p>
+          <p className="text-xs text-muted-foreground mb-6">Create your own custom sections to get started.</p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              onClick={() => setAddingSection(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border px-4 text-sm font-medium text-foreground hover:bg-secondary"
+            >
+              <Plus className="size-4" /> Add Section
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="mt-4 rounded-lg border border-border bg-card p-4">
+            <div className="flex items-center justify-between text-sm">
+              <div className="flex w-full items-center gap-3">
+                <span className="font-bold text-lg text-primary">{cat} progress</span>
+            {editMode && (
+              <div className="ml-auto flex items-center gap-2 pr-4">
+                <button
+                  onClick={() => setAddingSubtopic(true)}
+                  className="rounded border border-border bg-secondary px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent/20 hover:border-accent transition-colors"
+                >
+                  <Plus className="inline size-3 mr-1" /> Add sub section
+                </button>
+                <button
+                  onClick={() => setRenamingSection(true)}
+                  className="rounded border border-border bg-secondary px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent/20 hover:border-accent transition-colors"
+                >
+                  Rename
+                </button>
+                <button
+                  onClick={() => setDeletingSection(true)}
+                  className="rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors"
+                >
+                  Delete Section
+                </button>
+              </div>
+            )}
+          </div>
+          <span className="shrink-0 font-mono text-muted-foreground">
+            {done}/{inCat.length} solved · {pct}%
+          </span>
+        </div>
+        <div className="mt-2 h-2 w-full overflow-hidden rounded-none bg-secondary">
+          <div
+            className="h-full rounded-none bg-primary transition-all"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </div>
+
+
+
+      {isPending && <p className="mt-6 text-sm text-muted-foreground">Loading your sheet…</p>}
+
+      <div className="mt-6 space-y-8">
+        {grouped.map(([group, rows]) => {
+          const sd = rows.filter((r) => r.status === "done").length;
+          return (
+            <section key={group} className="rounded-xl border border-border/50 bg-card/30 p-2 shadow-sm">
+              <div className="mb-2 flex items-center justify-between">
+                <div className="flex w-full items-center gap-3">
+                  <button 
+                    onClick={() => handleToggleCollapse(group)}
+                    className="flex items-center gap-2 text-lg font-extrabold uppercase tracking-wide text-primary hover:text-primary/80 transition-colors"
+                  >
+                    {collapsedGroups[group] ? <ChevronRight className="size-5" /> : <ChevronDown className="size-5" />}
+                    {group}
+                  </button>
+                  {editMode && (
+                    <div className="ml-auto flex items-center gap-2 pr-4">
+                      <button
+                        onClick={() => setRenamingSubtopic(group)}
+                        className="rounded border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent/20 hover:border-accent"
+                      >
+                        Rename
+                      </button>
+                      <button
+                        onClick={() => setDeletingSubtopic(group)}
+                        className="rounded border border-destructive/30 bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <span className="shrink-0 font-mono text-sm font-semibold text-muted-foreground">
+                  {sd}/{rows.length}
+                </span>
+              </div>
+              
+              {!collapsedGroups[group] && (
+                <div className="mt-4 overflow-x-auto rounded-lg border border-border bg-card shadow-inner">
+                <table className="w-full min-w-[980px] text-sm">
+                  <thead className="bg-secondary text-xs uppercase text-secondary-foreground">
+                    <tr>
+                      <th className="w-14 border-r border-border p-3 text-center font-extrabold">Done</th>
+                      <th className="w-12 border-r border-border p-3 text-center text-base font-extrabold" aria-label="Starred">★</th>
+                      <th className="border-r border-border p-3 text-left font-extrabold">Problem</th>
+                      <th className="w-20 border-r border-border p-3 text-center font-extrabold">Article</th>
+                      <th className="w-20 border-r border-border p-3 text-center font-extrabold">Video</th>
+                      <th className="w-24 border-r border-border p-3 text-center font-extrabold">Practice</th>
+                      <th className="w-20 border-r border-border p-3 text-center font-extrabold">Note</th>
+                      <th className="w-28 border-r border-border p-3 text-left font-extrabold">Difficulty</th>
+                      <th className="w-32 border-r border-border p-3 text-left font-extrabold">Revision</th>
+                      <th className="w-20 p-3 text-center font-extrabold">Edit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((p) => (
+                      <tr key={`${group}-${p.id}`} className="border-t border-border odd:bg-card even:bg-muted hover:bg-accent/30">
+                        <td className="border-r border-border/60 p-3 text-center">
+                          <button
+                            onClick={() =>
+                              update(p.id!, { status: p.status === "done" ? "unsolved" : "done" })
+                            }
+                            className={cn(
+                               "mx-auto grid size-6 place-items-center rounded border-2 transition-colors",
+                              p.status === "done"
+                                ? "border-success bg-success/20 text-success"
+                                : "border-border text-transparent hover:border-primary",
+                            )}
+                          >
+                            <Check className="size-3.5" />
+                          </button>
+                        </td>
+                         <td className="border-r border-border/60 p-3 text-center">
+                           <button aria-label={p.starred ? "Remove star" : "Star problem"} onClick={() => update(p.id!, { starred: p.starred ? 0 : 1 })}>
+                            <Star
+                              className={cn(
+                                 "size-5 transition-colors",
+                              p.starred ? "fill-warning text-warning" : "text-foreground/65 hover:text-foreground",
+                              )}
+                            />
+                          </button>
+                        </td>
+                         <td className="border-r border-border/60 p-3">
+                           <span className={cn("font-bold text-foreground", p.status === "done" && "text-muted-foreground")}>
+                            {p.title}
+                          </span>
+                        </td>
+                        <IconLink href={p.articleUrl} icon={BookOpen} />
+                        <IconLink href={p.youtubeUrl} icon={Youtube} />
+                        <PracticeLinksCell problem={p} />
+                         <td className="border-r border-border/60 p-3 text-center">
+                          <button
+                            onClick={() => setNoteOf(p)}
+                            className={cn(
+                               "inline-flex rounded bg-background p-1.5 ring-1 ring-border",
+                               p.note ? "text-primary" : "text-foreground/70 hover:text-primary",
+                            )}
+                          >
+                            <FileText className="size-4" />
+                          </button>
+                        </td>
+                         <td className="border-r border-border/60 p-3">
+                           <span className={cn("inline-flex rounded border border-current px-2 py-1 text-xs font-extrabold", DIFF_CLASS[p.difficulty])}>
+                            {p.difficulty}
+                          </span>
+                        </td>
+                         <td className="border-r border-border/60 p-3">
+                          <select
+                            value={p.revision}
+                            onChange={(e) => update(p.id!, { revision: e.target.value as Revision })}
+                             className="w-full rounded border-2 border-border bg-background px-2 py-1.5 text-xs font-bold text-foreground outline-none focus:border-primary"
+                          >
+                            {REVISIONS.map((r) => (
+                              <option key={r} value={r}>
+                                {r}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                         <td className="p-3">
+                            <div className="flex justify-center gap-2 text-foreground">
+                             <button aria-label={`Edit ${p.title}`} onClick={() => setEditing(p)} className="rounded bg-background p-1 ring-1 ring-border hover:text-primary">
+                              <Pencil className="size-4" />
+                            </button>
+                             <button aria-label={`Delete ${p.title}`} onClick={() => setDeleting(p)} className="rounded bg-background p-1 ring-1 ring-border hover:text-destructive">
+                              <Trash2 className="size-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              )}
+            </section>
+          );
+        })}
+        {!isPending && grouped.length === 0 && (
+          <p className="text-sm text-muted-foreground">No problems match those filters.</p>
+        )}
+      </div>
+      </>
+      )}
+
+      <AnimatePresence>
+        {chatOpen && (
+          <ChatBot
+            context={mode}
+            onRefresh={async () => {
+              await refresh(["categories"]);
+              await refresh(["subtopics"]);
+              await refresh(KEY);
+            }}
+            onClose={() => setChatOpen(false)}
+            onAddProblem={async (payload) => {
+              if (!payload.title) return;
+              const categoryName = payload.category ?? cat;
+              const subtopicName = payload.subtopic ?? (subtopics[0] ?? "General");
+
+              await api.problems.create({
+                title: payload.title,
+                category: categoryName,
+                subtopic: subtopicName,
+                difficulty: payload.difficulty ?? "Medium",
+                status: (payload as any).status ?? "unsolved",
+                starred: Boolean((payload as any).starred),
+                revision: (payload as any).revision ?? "Unrevised",
+                note: (payload as any).note ?? "",
+                algos: (payload as any).algos ?? [],
+                article_url: payload.article_url ?? "",
+                youtube_url: payload.youtube_url ?? "",
+                practice_links: payload.practice_links ?? (payload.practice_url ? [{ platform: payload.platform ?? "LeetCode", url: payload.practice_url }] : []),
+              });
+              await refresh(["categories"]);
+              await refresh(["subtopics"]);
+              await refresh(KEY);
+              toast.success(`Added: ${payload.title}`);
+            }}
+            onAddMultipleProblems={async (payloads) => {
+              const syncPayloads = payloads.map(p => ({
+                title: p.title,
+                category: p.category ?? cat,
+                subtopic: p.subtopic ?? (subtopics[0] ?? "General"),
+                difficulty: p.difficulty ?? "Medium",
+                article_url: p.article_url ?? "",
+                youtube_url: p.youtube_url ?? "",
+                practice_links: p.practice_links ?? (p.practice_url ? [{ platform: p.platform ?? "LeetCode", url: p.practice_url }] : []),
+              }));
+              await api.problems.sync(syncPayloads);
+              await refresh(["categories"]);
+              await refresh(["subtopics"]);
+              await refresh(KEY);
+              toast.success(`Added / synced ${payloads.length} problems with backend database.`);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      <NoteModal
+        problem={noteOf}
+        onClose={() => setNoteOf(null)}
+        onSave={async (text) => {
+          if (noteOf?.id) await update(noteOf.id, { note: text });
+          setNoteOf(null);
+          toast.success("Note saved");
+        }}
+      />
+
+      <ProblemModal
+        problem={editing}
+        categories={categories}
+        problems={rawProblems}
+        onClose={() => setEditing(null)}
+        onSave={async (value) => {
+          if (value.id) {
+            await api.problems.patch(String(value.id), {
+              title: value.title,
+              category: value.category,
+              subtopic: value.subtopic,
+              difficulty: value.difficulty,
+              status: value.status,
+              starred: Boolean(value.starred),
+              note: value.note,
+              revision: value.revision,
+              algos: value.algos,
+              article_url: value.articleUrl,
+              youtube_url: value.youtubeUrl,
+              practice_links: value.practiceLinks,
+            });
+          } else {
+            await api.problems.create({
+              title: value.title,
+              category: value.category,
+              subtopic: value.subtopic,
+              difficulty: value.difficulty,
+              status: value.status,
+              starred: Boolean(value.starred),
+              note: value.note,
+              revision: value.revision,
+              algos: value.algos,
+              article_url: value.articleUrl,
+              youtube_url: value.youtubeUrl,
+              practice_links: value.practiceLinks,
+            });
+          }
+          await refresh(["categories"]);
+          await refresh(KEY);
+          setEditing(null);
+          toast.success("Problem saved");
+        }}
+      />
+
+      <ConfirmDialog
+        open={!!deleting}
+        title="Remove this problem?"
+        description={deleting?.title}
+        onCancel={() => setDeleting(null)}
+        onConfirm={async () => {
+          if (deleting?.id) {
+            await api.problems.delete(String(deleting.id));
+            setDeleting(null);
+            await refresh(["categories"]);
+            await refresh(["trashedProblems"]);
+            await refresh(KEY);
+            toast.success("Problem moved to trash");
+          }
+        }}
+      />
+
+      <AskDialog
+        open={addingSection}
+        title="New section"
+        description="Creates a new section."
+        fields={[
+          { name: "section", label: "Section name", placeholder: "STRING" },
+        ]}
+        onCancel={() => setAddingSection(false)}
+        onSubmit={async (v) => {
+          const section = v.section?.trim().toUpperCase();
+          if (!section) return;
+          setAddingSection(false);
+          await api.sections.createCategory(section);
+          await refresh(["categories"]);
+          setCat(section);
+        }}
+      />
+
+      <AskDialog
+        open={addingSubtopic}
+        title={`Add sub section to "${cat}"`}
+        description="Enter the name of the new sub section."
+        fields={[
+          { name: "name", label: "Sub section name", placeholder: "e.g. Graph" },
+        ]}
+        onCancel={() => setAddingSubtopic(false)}
+        onSubmit={async (v) => {
+          const name = v.name?.trim();
+          if (!name) return;
+          setAddingSubtopic(false);
+          const catObj = dbCategories.find(c => c.name === cat);
+          if (catObj?.id) {
+            await api.sections.createSubtopic(catObj.id, name);
+            await refresh(["subtopics"]);
+          }
+        }}
+      />
+
+      <AskDialog
+        open={renamingSection}
+        title={`Rename section "${cat}"`}
+        description="This will update the category for all problems in this section."
+        fields={[
+          { name: "newName", label: "New Section Name", placeholder: "e.g. DYNAMIC PROGRAMMING", value: cat },
+        ]}
+        onCancel={() => setRenamingSection(false)}
+        onSubmit={async (v) => {
+          const newName = v.newName?.trim().toUpperCase();
+          if (!newName || newName === cat) return;
+          setRenamingSection(false);
+          
+          const catObj = dbCategories.find(c => c.name === cat);
+          if (catObj?.id) {
+            await api.sections.renameCategory(catObj.id, newName);
+          }
+          const problemsToUpdate = rawProblems.filter(p => p.category === cat);
+          for (const p of problemsToUpdate) {
+            if (p.id) await api.problems.patch(String(p.id), { category: newName });
+          }
+          await refresh(["categories"]);
+          await refresh(KEY);
+          setCat(newName);
+          toast.success("Section renamed");
+        }}
+      />
+
+      <ConfirmDialog
+        open={deletingSection}
+        title={`Delete section "${cat}"?`}
+        description={`WARNING: This will move ALL problems inside the "${cat}" section to trash. This action can be undone from trash.`}
+        onCancel={() => setDeletingSection(false)}
+        onConfirm={async () => {
+          setDeletingSection(false);
+          await api.problems.deleteSection(cat);
+          await refresh(["categories"]);
+          await refresh(["trashedProblems"]);
+          await refresh(KEY);
+          toast.success("Section and all its problems moved to trash");
+        }}
+      />
+
+      <AskDialog
+        open={!!renamingSubtopic}
+        title={`Rename subtopic "${renamingSubtopic}"`}
+        description={`This will rename the subtopic for all problems currently in "${renamingSubtopic}".`}
+        fields={[
+          { name: "newName", label: "New Subtopic Name", placeholder: "e.g. Trees", value: renamingSubtopic || "" },
+        ]}
+        onCancel={() => setRenamingSubtopic(null)}
+        onSubmit={async (v) => {
+          const newName = v.newName?.trim();
+          if (!newName || !renamingSubtopic || newName === renamingSubtopic) return;
+          const oldName = renamingSubtopic;
+          setRenamingSubtopic(null);
+          
+          const problemsToUpdate = rawProblems.filter(p => p.subtopic === oldName && p.category === cat);
+          for (const p of problemsToUpdate) {
+            if (p.id) await api.problems.patch(String(p.id), { subtopic: newName });
+          }
+          await refresh(KEY);
+          toast.success("Subtopic renamed");
+        }}
+      />
+
+      <ConfirmDialog
+        open={!!deletingSubtopic}
+        title={`Delete subtopic "${deletingSubtopic}"?`}
+        description={`WARNING: This will move ALL problems inside the "${deletingSubtopic}" subtopic to trash.`}
+        onCancel={() => setDeletingSubtopic(null)}
+        onConfirm={async () => {
+          const subtopicName = deletingSubtopic;
+          setDeletingSubtopic(null);
+          if (!subtopicName) return;
+          const problemsToDelete = rawProblems.filter(p => p.subtopic === subtopicName && p.category === cat);
+          for (const p of problemsToDelete) {
+            if (p.id) await api.problems.delete(String(p.id));
+          }
+          await refresh(KEY);
+          await refresh(["trashedProblems"]);
+          toast.success("Subtopic problems moved to trash");
+        }}
+      />
+
+      <Dialog open={trashOpen} onOpenChange={setTrashOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between">
+              <span>Trash Bin ({trashedProblems.length})</span>
+              {trashedProblems.length > 0 && (
+                <button
+                  onClick={async () => {
+                    await api.problems.restoreAll();
+                    await refresh(["categories"]);
+                    await refresh(["trashedProblems"]);
+                    await refresh(KEY);
+                    toast.success("Restored all problems from trash!");
+                  }}
+                  className="mr-6 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                >
+                  Restore All
+                </button>
+              )}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="max-h-96 overflow-y-auto space-y-2 py-2">
+            {trashedProblems.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-4 text-center">Trash is empty.</p>
+            ) : (
+              trashedProblems.map(p => (
+                <div key={p.id} className="flex items-center justify-between rounded-lg border border-border p-3">
+                  <div>
+                    <div className="font-medium text-sm">{p.title}</div>
+                    <div className="text-xs text-muted-foreground">{p.category} &bull; {p.subtopic}</div>
+                  </div>
+                  <button
+                    onClick={async () => {
+                      if (p.id) await api.problems.restore(String(p.id));
+                      await refresh(["categories"]);
+                      await refresh(["trashedProblems"]);
+                      await refresh(KEY);
+                      toast.success(`Restored: ${p.title}`);
+                    }}
+                    className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-accent"
+                  >
+                    Restore
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </AppShell>
+  );
+}
+
+function IconLink({ href, icon: Icon }: { href: string; icon: typeof BookOpen }) {
+  return (
+    <td className="border-r border-border/60 p-3 text-center">
+      {href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex rounded bg-background p-1.5 text-foreground ring-1 ring-border transition-colors hover:text-primary"
+        >
+          <Icon className="size-4" />
+        </a>
+      ) : (
+        <Icon className="inline-flex size-4 text-foreground/35" />
+      )}
+    </td>
+  );
+}
+
+function PracticeLinksCell({ problem }: { problem: Problem }) {
+  const links = problem.practiceLinks && problem.practiceLinks.length > 0 
+    ? problem.practiceLinks 
+    : (problem.practiceUrl ? [{ platform: problem.platform || "Practice", url: problem.practiceUrl }] : []);
+    
+  if (links.length === 0) {
+    return (
+      <td className="border-r border-border/60 p-3 text-center">
+        <ExternalLink className="inline-flex size-4 text-foreground/35" />
+      </td>
+    );
+  }
+
+  return (
+    <td className="border-r border-border/60 p-3 text-center">
+      <div className="flex justify-center gap-1 flex-wrap">
+        {links.map((l, i) => {
+          let badge = "L";
+          let color = "text-muted-foreground hover:text-primary";
+          const p = (l.platform || "").toLowerCase();
+          if (p.includes("leetcode")) { badge = "LC"; color = "text-yellow-600 dark:text-yellow-500 hover:text-yellow-500"; }
+          else if (p.includes("gfg") || p.includes("geeks")) { badge = "GFG"; color = "text-green-600 dark:text-green-500 hover:text-green-500"; }
+          else if (p.includes("naukri") || p.includes("coding ninjas") || p.includes("codingninjas")) { badge = "CN"; color = "text-orange-600 dark:text-orange-500 hover:text-orange-500"; }
+          else if (p.includes("striver") || p.includes("takeuforward")) { badge = "TUF"; color = "text-red-600 dark:text-red-500 hover:text-red-500"; }
+          else badge = (l.platform || "PR").slice(0, 2).toUpperCase();
+
+          return (
+            <a key={i} href={l.url} target="_blank" rel="noreferrer" title={l.platform}
+              className={cn("text-[9px] font-bold px-1 py-0.5 rounded border border-border bg-background transition-colors", color)}>
+              {badge}
+            </a>
+          );
+        })}
+      </div>
+    </td>
+  );
+}
+
+function NoteModal({
+  problem, onClose, onSave,
+}: {
+  problem: Problem | null;
+  onClose: () => void;
+  onSave: (text: string) => void;
+}) {
+  const [text, setText] = useState("");
+  return (
+    <Dialog open={!!problem} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-3xl" onOpenAutoFocus={() => setText(problem?.note ?? "")}>
+        <DialogHeader>
+          <DialogTitle className="text-base font-semibold">{problem?.title}</DialogTitle>
+        </DialogHeader>
+        <div className="py-2">
+          <CodeEditor
+            value={text}
+            onChange={setText}
+            minHeight="320px"
+            className="w-full rounded-md border border-border"
+          />
+        </div>
+        <div className="flex justify-end gap-2">
+          <button
+            onClick={onClose}
+            className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={() => onSave(text)}
+            className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            Save note
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ProblemModal({
+  problem, categories, problems, onClose, onSave,
+}: {
+  problem: Problem | null;
+  categories: string[];
+  problems: Problem[];
+  onClose: () => void;
+  onSave: (value: Problem) => void;
+}) {
+  const [draft, setDraft] = useState<Problem | null>(null);
+  const value = draft ?? problem;
+  const set = (patch: Partial<Problem>) => value && setDraft({ ...value, ...patch });
+
+  const availableSubtopics = useMemo(() => {
+    if (!value) return [];
+    const st = new Set<string>();
+    SEED.forEach((c) => {
+      if (c.key === value.category) c.subtopics.forEach((s) => st.add(s.name));
+    });
+    problems.filter((p) => p.category === value.category).forEach((p) => st.add(p.subtopic));
+    if (st.size === 0) st.add("General");
+    return Array.from(st);
+  }, [problems, value?.category]);
+
+  return (
+    <Dialog open={!!problem} onOpenChange={(o) => { if (!o) { setDraft(null); onClose(); } }}>
+      <DialogContent className="max-w-xl" onOpenAutoFocus={() => setDraft(problem)}>
+        <DialogHeader>
+          <DialogTitle className="text-base">{problem?.id ? "Edit problem" : "Add problem"}</DialogTitle>
+        </DialogHeader>
+        {value && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Title" className="sm:col-span-2">
+              <input value={value.title} onChange={(e) => set({ title: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="Section">
+              <select 
+                value={value.category} 
+                onChange={(e) => {
+                  const newCat = e.target.value;
+                  const st = new Set<string>();
+                  SEED.forEach((c) => { if (c.key === newCat) c.subtopics.forEach((s) => st.add(s.name)); });
+                  problems.filter((p) => p.category === newCat).forEach((p) => st.add(p.subtopic));
+                  if (st.size === 0) st.add("General");
+                  const subs = Array.from(st);
+                  set({ category: newCat, subtopic: subs.includes(value.subtopic) ? value.subtopic : subs[0] });
+                }} 
+                className={inputCls}
+              >
+                {categories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Subsection">
+              <select 
+                value={availableSubtopics.includes(value.subtopic) ? value.subtopic : availableSubtopics[0]} 
+                onChange={(e) => set({ subtopic: e.target.value })} 
+                className={inputCls}
+              >
+                {availableSubtopics.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Difficulty">
+              <select
+                value={value.difficulty}
+                onChange={(e) => set({ difficulty: e.target.value as Difficulty })}
+                className={inputCls}
+              >
+                {["Easy", "Medium", "Hard"].map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            </Field>
+            <div className="sm:col-span-2 space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">Practice links</label>
+              {(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : [])).map((l, i) => (
+                <div key={i} className="flex gap-2 items-center">
+                  <input value={l.platform} onChange={(e) => {
+                    const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
+                    links[i].platform = e.target.value;
+                    set({ practiceLinks: links });
+                  }} className={cn(inputCls, "w-1/3")} />
+                  <input value={l.url} onChange={(e) => {
+                    const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
+                    links[i].url = e.target.value;
+                    set({ practiceLinks: links });
+                  }} className={cn(inputCls, "flex-1")} />
+                  <button onClick={() => {
+                    const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
+                    links.splice(i, 1);
+                    set({ practiceLinks: links });
+                  }} className="text-muted-foreground hover:text-destructive p-1 rounded transition-colors">
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
+              ))}
+              <button onClick={() => {
+                const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
+                links.push({ platform: "", url: "" });
+                set({ practiceLinks: links });
+              }} className="text-[11px] font-medium text-primary hover:underline inline-flex items-center gap-1 mt-1">
+                <Plus className="size-3" /> Add Link
+              </button>
+            </div>
+            <Field label="Article link" className="sm:col-span-2">
+              <input value={value.articleUrl} onChange={(e) => set({ articleUrl: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="Video link" className="sm:col-span-2">
+              <input value={value.youtubeUrl} onChange={(e) => set({ youtubeUrl: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="Algorithm tags (comma separated)" className="sm:col-span-2">
+              <input
+                value={(value.algos ?? []).join(", ")}
+                onChange={(e) =>
+                  set({ algos: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })
+                }
+                className={inputCls}
+              />
+            </Field>
+            <div className="flex justify-end gap-2 sm:col-span-2">
+              <button
+                onClick={() => { setDraft(null); onClose(); }}
+                className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => { if (!value.title.trim()) return toast.error("Give the problem a title"); onSave(value); setDraft(null); }}
+                className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const inputCls =
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary";
+
+function Field({ label, className, children }: { label: string; className?: string; children: React.ReactNode }) {
+  return (
+    <label className={cn("block space-y-1", className)}>
+      <span className="text-xs uppercase tracking-wide text-muted-foreground">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function Assistant({
+  mode, categories, subtopics, algos, problems, onDone,
+}: {
+  mode: "dsa" | "algo";
+  categories: string[];
+  subtopics: string[];
+  algos: string[];
+  problems: Problem[];
+  onDone: () => void;
+}) {
+  const [log, setLog] = useState<{ role: "you" | "ai"; text: string }[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const apply = async (actions: SheetAction[]) => {
+    for (const a of actions) {
+      const match = problems.find((p) => p.title.toLowerCase() === a.title.toLowerCase());
+      if (a.op === "delete" && match?.id) {
+        await api.problems.delete(match.id);
+        continue;
+      }
+      if (a.op === "update" && match?.id) {
+        await api.problems.patch(match.id, {
+          ...(a.newTitle ? { title: a.newTitle } : {}),
+          ...(a.category ? { category: a.category } : {}),
+          ...(a.subtopic ? { subtopic: a.subtopic } : {}),
+          ...(a.difficulty ? { difficulty: a.difficulty } : {}),
+          ...(a.platform ? { platform: a.platform } : {}),
+          ...(a.practiceUrl ? { practice_url: a.practiceUrl } : {}),
+          ...(a.articleUrl ? { article_url: a.articleUrl } : {}),
+          ...(a.youtubeUrl ? { youtube_url: a.youtubeUrl } : {}),
+          ...(a.algos ? { algos: a.algos } : {}),
+        });
+        continue;
+      }
+      if (a.op === "add" && !match) {
+        await api.problems.create({
+          category: a.category ?? categories[0] ?? "ARRAY",
+          subtopic: a.subtopic ?? subtopics[0] ?? "General",
+          title: a.title,
+          difficulty: a.difficulty ?? "Medium",
+          platform: a.platform ?? "LeetCode",
+          practice_url: a.practiceUrl ?? "",
+          article_url: a.articleUrl ?? "",
+          youtube_url: a.youtubeUrl ?? "",
+          algos: a.algos ?? [],
+        });
+      }
+    }
+    onDone();
+  };
+
+  const send = async () => {
+    const message = input.trim();
+    if (!message || busy) return;
+    setInput("");
+    setLog((l) => [...l, { role: "you", text: message }]);
+    setBusy(true);
+    try {
+      const res = await api.chat.sheetAssist({
+        message,
+        mode,
+        categories,
+        subtopics,
+        algos,
+        titles: problems.map((p) => p.title),
+      });
+      await apply(res.actions);
+      setLog((l) => [...l, { role: "ai", text: res.reply }]);
+    } catch (err) {
+      setLog((l) => [...l, { role: "ai", text: err instanceof Error ? err.message : "Something went wrong." }]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-lg border border-accent/40 bg-card p-4">
+      <p className="text-sm font-medium">
+        {mode === "dsa" ? "DSA sheet assistant" : "Algo sheet assistant"}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        Try: “add Trapping Rain Water to ARRAY / Two Pointers, tag it Two Pointers”.
+      </p>
+      <div className="mt-3 max-h-64 space-y-2 overflow-y-auto">
+        {log.map((m, i) => (
+          <p key={i} className={cn("text-sm", m.role === "you" ? "text-foreground" : "text-accent")}>
+            <span className="mr-2 font-mono text-[10px] uppercase text-muted-foreground">{m.role}</span>
+            {m.text}
+          </p>
+        ))}
+        {busy && <p className="text-sm text-muted-foreground">Thinking…</p>}
+      </div>
+      <div className="mt-3 flex gap-2">
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && send()}
+          className="h-9 flex-1 rounded-md border border-border bg-background px-3 text-sm outline-none focus:border-primary"
+        />
+        <button
+          onClick={send}
+          disabled={busy}
+          className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+        >
+          <Send className="size-4" /> Send
+        </button>
+      </div>
+    </div>
+  );
+}
