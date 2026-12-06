@@ -174,6 +174,7 @@ export function FileOverlayModal({ item, onClose, onSaved }: FileOverlayModalPro
             {isMd && (
               isEditing ? (
                 <CodeEditor
+                  mode="prose"
                   value={draft.content}
                   onChange={(val) => setDraft({ ...draft, content: val })}
                   minHeight="100%"
@@ -218,6 +219,7 @@ export function FileOverlayModal({ item, onClose, onSaved }: FileOverlayModalPro
                       Remark / Description
                     </label>
                     <CodeEditor
+                      mode="prose"
                       value={draft.content}
                       onChange={(val) => setDraft({ ...draft, content: val })}
                       minHeight="180px"

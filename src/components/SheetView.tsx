@@ -1255,6 +1255,7 @@ function NoteModal({
         </DialogHeader>
         <div className="py-2">
           <CodeEditor
+            mode="prose"
             value={text}
             onChange={setText}
             minHeight="320px"

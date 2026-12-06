@@ -281,9 +281,11 @@ function JournalContent() {
 
           <div className="mt-3">
             <CodeEditor
+              mode="prose"
               value={currentEntry.content}
               onChange={(val) => updateEntry({ ...currentEntry, content: val })}
               minHeight="340px"
+              placeholder="Write your daily coding reflection, thoughts, or notes..."
               className="w-full rounded-[10px] border border-[var(--line-strong)]"
             />
           </div>
