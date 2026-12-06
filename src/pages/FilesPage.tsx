@@ -1221,10 +1221,25 @@ function FilesContent() {
         fields={[{ name: "name", label: "Folder Name" }]}
         onCancel={() => setAskingFolder(false)}
         onSubmit={async (v) => {
-          if (!v.name?.trim()) return;
-          await api.folders.create(v.name.trim(), current);
-          await reload();
+          const name = v.name?.trim();
+          if (!name) return;
           setAskingFolder(false);
+          const tempId = `temp-folder-${Date.now()}`;
+          const prev = qc.getQueryData<FolderOut[]>(FKEY);
+          qc.setQueryData<FolderOut[]>(FKEY, (old = []) => [
+            ...old,
+            { id: tempId, parent_id: current, name, created_at: new Date().toISOString() },
+          ]);
+          try {
+            const created = await api.folders.create(name, current);
+            qc.setQueryData<FolderOut[]>(FKEY, (old = []) =>
+              old.map((f) => (f.id === tempId ? created : f)),
+            );
+            void reload();
+          } catch (e: any) {
+            if (prev) qc.setQueryData(FKEY, prev);
+            toast.error(e?.message || "Failed to create folder");
+          }
         }}
       />
 
@@ -1234,11 +1249,43 @@ function FilesContent() {
         fields={[{ name: "title", label: "Note Title" }]}
         onCancel={() => setAskingNote(false)}
         onSubmit={async (v) => {
-          if (!v.title?.trim()) return;
-          const created = await api.items.create({ folder_id: current, type: "note", title: v.title.trim(), content: "", url: "", tags: [] });
-          await reload();
+          const title = v.title?.trim();
+          if (!title) return;
           setAskingNote(false);
-          setActiveOverlayItem(created);
+          const tempId = `temp-note-${Date.now()}`;
+          const prev = qc.getQueryData<FileItemOut[]>(IKEY);
+          qc.setQueryData<FileItemOut[]>(IKEY, (old = []) => [
+            ...old,
+            {
+              id: tempId,
+              folder_id: current,
+              type: "note",
+              title,
+              content: "",
+              url: "",
+              tags: [],
+              file_path: null,
+              updated_at: new Date().toISOString(),
+            },
+          ]);
+          try {
+            const created = await api.items.create({
+              folder_id: current,
+              type: "note",
+              title,
+              content: "",
+              url: "",
+              tags: [],
+            });
+            qc.setQueryData<FileItemOut[]>(IKEY, (old = []) =>
+              old.map((it) => (it.id === tempId ? created : it)),
+            );
+            setActiveOverlayItem(created);
+            void reload();
+          } catch (e: any) {
+            if (prev) qc.setQueryData(IKEY, prev);
+            toast.error(e?.message || "Failed to create note");
+          }
         }}
       />
 
@@ -1252,17 +1299,44 @@ function FilesContent() {
         ]}
         onCancel={() => setAskingLink(false)}
         onSubmit={async (v) => {
-          if (!v.title?.trim() || !v.url?.trim()) return;
-          await api.items.create({
-            folder_id: current,
-            type: "link",
-            title: v.title.trim(),
-            content: v.content || "",
-            url: formatExternalUrl(v.url),
-            tags: [],
-          });
-          await reload();
+          const title = v.title?.trim();
+          const rawUrl = v.url?.trim();
+          if (!title || !rawUrl) return;
           setAskingLink(false);
+          const fullUrl = formatExternalUrl(rawUrl);
+          const tempId = `temp-link-${Date.now()}`;
+          const prev = qc.getQueryData<FileItemOut[]>(IKEY);
+          qc.setQueryData<FileItemOut[]>(IKEY, (old = []) => [
+            ...old,
+            {
+              id: tempId,
+              folder_id: current,
+              type: "link",
+              title,
+              content: v.content || "",
+              url: fullUrl,
+              tags: [],
+              file_path: null,
+              updated_at: new Date().toISOString(),
+            },
+          ]);
+          try {
+            const created = await api.items.create({
+              folder_id: current,
+              type: "link",
+              title,
+              content: v.content || "",
+              url: fullUrl,
+              tags: [],
+            });
+            qc.setQueryData<FileItemOut[]>(IKEY, (old = []) =>
+              old.map((it) => (it.id === tempId ? created : it)),
+            );
+            void reload();
+          } catch (e: any) {
+            if (prev) qc.setQueryData(IKEY, prev);
+            toast.error(e?.message || "Failed to save link");
+          }
         }}
       />
 
@@ -1273,10 +1347,21 @@ function FilesContent() {
         fields={[{ name: "name", label: "New Name", value: renamingFolder?.name || "" }]}
         onCancel={() => setRenamingFolder(null)}
         onSubmit={async (v) => {
-          if (!v.name?.trim() || !renamingFolder) return;
-          await api.folders.rename(renamingFolder.id, v.name.trim());
-          await reload();
+          const nextName = v.name?.trim();
+          const target = renamingFolder;
+          if (!nextName || !target) return;
           setRenamingFolder(null);
+          const prev = qc.getQueryData<FolderOut[]>(FKEY);
+          qc.setQueryData<FolderOut[]>(FKEY, (old = []) =>
+            old.map((f) => (f.id === target.id ? { ...f, name: nextName } : f)),
+          );
+          try {
+            await api.folders.rename(target.id, nextName);
+            void reload();
+          } catch (e: any) {
+            if (prev) qc.setQueryData(FKEY, prev);
+            toast.error(e?.message || "Failed to rename folder");
+          }
         }}
       />
 
@@ -1286,12 +1371,20 @@ function FilesContent() {
         description="This will permanently delete this folder and cannot be undone."
         onCancel={() => setDeletingFolder(null)}
         onConfirm={async () => {
-          if (!deletingFolder) return;
-          await api.folders.delete(deletingFolder.id);
-          if (current === deletingFolder.id) navigateFolder(null);
-          await reload();
+          const target = deletingFolder;
+          if (!target) return;
           setDeletingFolder(null);
-          toast.success("Folder deleted");
+          if (current === target.id) navigateFolder(null);
+          const prev = qc.getQueryData<FolderOut[]>(FKEY);
+          qc.setQueryData<FolderOut[]>(FKEY, (old = []) => old.filter((f) => f.id !== target.id));
+          try {
+            await api.folders.delete(target.id);
+            toast.success("Folder deleted");
+            void reload();
+          } catch (e: any) {
+            if (prev) qc.setQueryData(FKEY, prev);
+            toast.error(e?.message || "Failed to delete folder");
+          }
         }}
       />
 
@@ -1301,12 +1394,20 @@ function FilesContent() {
         description="This action permanently deletes this item and cannot be undone."
         onCancel={() => setDeletingItem(null)}
         onConfirm={async () => {
-          if (!deletingItem) return;
-          await api.items.delete(deletingItem.id);
-          if (activeOverlayItem?.id === deletingItem.id) setActiveOverlayItem(null);
-          await reload();
+          const target = deletingItem;
+          if (!target) return;
           setDeletingItem(null);
-          toast.success("Item deleted");
+          if (activeOverlayItem?.id === target.id) setActiveOverlayItem(null);
+          const prev = qc.getQueryData<FileItemOut[]>(IKEY);
+          qc.setQueryData<FileItemOut[]>(IKEY, (old = []) => old.filter((it) => it.id !== target.id));
+          try {
+            await api.items.delete(target.id);
+            toast.success("Item deleted");
+            void reload();
+          } catch (e: any) {
+            if (prev) qc.setQueryData(IKEY, prev);
+            toast.error(e?.message || "Failed to delete item");
+          }
         }}
       />
 
@@ -1316,12 +1417,26 @@ function FilesContent() {
         description="This action is permanent and cannot be undone."
         onCancel={() => setConfirmDeleteSelection(false)}
         onConfirm={async () => {
-          for (const id of selectedItemIds) await api.items.delete(id);
-          for (const id of selectedFolderIds) await api.folders.delete(id);
-          await reload();
-          clearSelection();
+          const itemIds = [...selectedItemIds];
+          const folderIds = [...selectedFolderIds];
           setConfirmDeleteSelection(false);
-          toast.success("Deleted selected items");
+          clearSelection();
+          const prevItems = qc.getQueryData<FileItemOut[]>(IKEY);
+          const prevFolders = qc.getQueryData<FolderOut[]>(FKEY);
+          qc.setQueryData<FileItemOut[]>(IKEY, (old = []) => old.filter((it) => !itemIds.includes(it.id)));
+          qc.setQueryData<FolderOut[]>(FKEY, (old = []) => old.filter((f) => !folderIds.includes(f.id)));
+          try {
+            await Promise.all([
+              ...itemIds.map((id) => api.items.delete(id)),
+              ...folderIds.map((id) => api.folders.delete(id)),
+            ]);
+            toast.success("Deleted selected items");
+            void reload();
+          } catch (e: any) {
+            if (prevItems) qc.setQueryData(IKEY, prevItems);
+            if (prevFolders) qc.setQueryData(FKEY, prevFolders);
+            toast.error(e?.message || "Failed to delete selected items");
+          }
         }}
       />
     </AppShell>

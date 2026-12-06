@@ -263,22 +263,32 @@ router.post("/items", requireUser, async (req, res, next) => {
   try {
     const db = getDb();
     const b = req.body || {};
+    const type = b.type || "note";
+    const urlStr = String(b.url || "");
     let thumbnailUrl = String(b.thumbnail_url || "");
     let faviconUrl = String(b.favicon_url || "");
-    if ((b.type || "note") === "link" && b.url && (!thumbnailUrl || !faviconUrl)) {
-      const meta = await fetchLinkMetadata(String(b.url)).catch(() => null);
-      if (meta) {
-        if (!thumbnailUrl && meta.thumbnail_url) thumbnailUrl = meta.thumbnail_url;
-        if (!faviconUrl && meta.favicon_url) faviconUrl = meta.favicon_url;
-      }
+
+    // Instant synchronous favicon + YouTube video thumbnail (no blocking network scrape!)
+    if (type === "link" && urlStr) {
+      try {
+        const parsed = new URL(/^https?:\/\//i.test(urlStr) ? urlStr : `https://${urlStr}`);
+        if (!faviconUrl) {
+          faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsed.hostname)}&sz=64`;
+        }
+        const ytVid = extractYouTubeVideoId(parsed);
+        if (!thumbnailUrl && ytVid) {
+          thumbnailUrl = `https://i.ytimg.com/vi/${ytVid}/hqdefault.jpg`;
+        }
+      } catch {}
     }
+
     const doc = {
       user_id: req.userId,
       folder_id: b.folder_id ? String(b.folder_id) : null,
-      type: b.type || "note",
+      type,
       title: String(b.title || "Untitled"),
       content: String(b.content || ""),
-      url: String(b.url || ""),
+      url: urlStr,
       tags: Array.isArray(b.tags) ? b.tags : [],
       thumbnail_url: thumbnailUrl,
       favicon_url: faviconUrl,
@@ -287,6 +297,25 @@ router.post("/items", requireUser, async (req, res, next) => {
     };
     const r = await db.collection("file_items").insertOne(doc);
     res.status(201).json(itemOut({ ...doc, _id: r.insertedId }));
+
+    // Non-blocking background enrichment for playlist/OG thumbnail
+    if (type === "link" && urlStr && !thumbnailUrl) {
+      fetchLinkMetadata(urlStr)
+        .then((meta) => {
+          if (meta && (meta.thumbnail_url || meta.favicon_url)) {
+            return db.collection("file_items").updateOne(
+              { _id: r.insertedId },
+              {
+                $set: {
+                  ...(meta.thumbnail_url ? { thumbnail_url: meta.thumbnail_url } : {}),
+                  ...(meta.favicon_url ? { favicon_url: meta.favicon_url } : {}),
+                },
+              },
+            );
+          }
+        })
+        .catch(() => {});
+    }
   } catch (err) {
     next(err);
   }
