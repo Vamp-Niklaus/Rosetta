@@ -71,6 +71,7 @@ func ensureIndexes(ctx context.Context, d *mongo.Database) {
 	idx("file_items", bson.D{{Key: "user_id", Value: 1}, {Key: "folder_id", Value: 1}}, false)
 	idx("vault_rows", bson.D{{Key: "user_id", Value: 1}}, false)
 	idx("journal_entries", bson.D{{Key: "user_id", Value: 1}, {Key: "date", Value: 1}}, true)
+	idx("annual_events", bson.D{{Key: "user_id", Value: 1}, {Key: "month", Value: 1}, {Key: "day", Value: 1}}, false)
 	idx("user_ui_state", bson.D{{Key: "user_id", Value: 1}}, true)
 	idx("rosetta_sections", bson.D{{Key: "slug", Value: 1}}, true)
 	idx("rosetta_entries", bson.D{{Key: "section", Value: 1}, {Key: "order", Value: 1}}, false)

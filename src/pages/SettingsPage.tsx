@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  ArrowDown, ArrowUp, ChevronRight, Download, Eye, EyeOff,
-  KeyRound, Languages, Loader2, Lock, Monitor, Save, Shield, Trash2, User,
+  ArrowDown, ArrowUp, Cake, CalendarDays, ChevronRight, Download, Eye, EyeOff,
+  KeyRound, Landmark, Languages, Loader2, Lock, Monitor, Plus, Save, Shield, Sparkles, Trash2, User,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AppShell, useTheme } from "@/components/AppShell";
-import { api, clearToken, getToken, type LangKey } from "@/lib/api";
+import { api, clearToken, getToken, type AnnualEventOut, type LangKey } from "@/lib/api";
 import { rekeyVault, unlockVault } from "@/lib/crypto";
 import { cn } from "@/lib/utils";
 
@@ -389,6 +389,10 @@ export function SettingsPage() {
               </form>
             </Section>
 
+            <Section icon={<CalendarDays className="size-4" />} title="Year-Long Special Days">
+              <AnnualCalendarSettings />
+            </Section>
+
             <Section icon={<Download className="size-4" />} title="Backup & Account">
               <div className="flex flex-wrap gap-2">
                 <button
@@ -424,6 +428,251 @@ function Section({ icon, title, children }: { icon: React.ReactNode; title: stri
         <span>{title}</span>
       </div>
       {children}
+    </div>
+  );
+}
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function AnnualCalendarSettings() {
+  const qc = useQueryClient();
+  const now = new Date();
+  const [viewMonth, setViewMonth] = useState<number>(now.getMonth() + 1); // 1..12 or 0 for All
+  const [month, setMonth] = useState<number>(now.getMonth() + 1);
+  const [day, setDay] = useState<number>(now.getDate());
+  const [year, setYear] = useState<string>("");
+  const [title, setTitle] = useState("");
+  const [kind, setKind] = useState<"birthday" | "historic" | "special">("birthday");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const { data: events = [] } = useQuery<AnnualEventOut[]>({
+    queryKey: ["annual-events"],
+    queryFn: () => api.events.list(),
+  });
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || saving) return;
+    setSaving(true);
+    try {
+      const parsedYear = year.trim() ? Number(year.trim()) : null;
+      await api.events.create({
+        month,
+        day,
+        year: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : null,
+        title: title.trim(),
+        kind,
+        note: note.trim(),
+      });
+      setTitle("");
+      setYear("");
+      setNote("");
+      await qc.invalidateQueries({ queryKey: ["annual-events"] });
+      toast.success("Special day saved");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save event");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await api.events.delete(id);
+      await qc.invalidateQueries({ queryKey: ["annual-events"] });
+      toast.success("Removed");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to remove");
+    }
+  };
+
+  const visibleEvents = viewMonth === 0 ? events : events.filter((ev) => ev.month === viewMonth);
+  const activeMonth = viewMonth === 0 ? month : viewMonth;
+  const dayHasEvent = new Set(events.filter((ev) => ev.month === activeMonth).map((ev) => ev.day));
+
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-[var(--muted-ink)]">
+        Add recurring yearly dates (birthdays, anniversaries, historic events). Year is optional—leave blank if you only know the day and month.
+      </p>
+
+      {/* Month selector */}
+      <div className="flex flex-wrap gap-1">
+        <button
+          type="button"
+          onClick={() => setViewMonth(0)}
+          className={cn(
+            "rounded-[7px] border px-2 py-1 text-[11px] font-bold transition-colors",
+            viewMonth === 0
+              ? "border-[var(--ink)] bg-[var(--sand)] text-[var(--ink)]"
+              : "border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--muted-ink)] hover:text-[var(--ink)]",
+          )}
+        >
+          All ({events.length})
+        </button>
+        {SHORT_MONTHS.map((m, idx) => {
+          const mNum = idx + 1;
+          const cnt = events.filter((ev) => ev.month === mNum).length;
+          return (
+            <button
+              key={m}
+              type="button"
+              onClick={() => {
+                setViewMonth(mNum);
+                setMonth(mNum);
+                if (day > DAYS_IN_MONTH[idx]) setDay(DAYS_IN_MONTH[idx]);
+              }}
+              className={cn(
+                "rounded-[7px] border px-2 py-1 text-[11px] font-bold transition-colors",
+                viewMonth === mNum
+                  ? "border-[var(--ink)] bg-[var(--green)] text-[var(--ink)]"
+                  : "border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--muted-ink)] hover:text-[var(--ink)]",
+              )}
+            >
+              {m}{cnt > 0 ? ` · ${cnt}` : ""}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Interactive day picker for the active month */}
+      {viewMonth !== 0 && (
+        <div className="grid grid-cols-7 gap-1 rounded-[10px] border border-[var(--line-strong)] bg-[var(--paper-2)] p-2.5">
+          {Array.from({ length: DAYS_IN_MONTH[viewMonth - 1] }, (_, i) => i + 1).map((d) => {
+            const selectedDay = month === viewMonth && day === d;
+            const hasEv = dayHasEvent.has(d);
+            return (
+              <button
+                key={d}
+                type="button"
+                onClick={() => {
+                  setMonth(viewMonth);
+                  setDay(d);
+                }}
+                className={cn(
+                  "relative h-8 rounded-[6px] text-xs font-semibold tabular-nums transition-colors",
+                  selectedDay
+                    ? "btn-pop bg-[var(--green)] font-extrabold"
+                    : "bg-[var(--elevated)] hover:bg-[var(--sand)]/40",
+                )}
+              >
+                {d}
+                {hasEv && (
+                  <span className="absolute right-1 top-1 size-1.5 rounded-full bg-amber-500" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add event form */}
+      <form onSubmit={handleAdd} className="grid gap-2 sm:grid-cols-12">
+        <select
+          value={month}
+          onChange={(e) => setMonth(Number(e.target.value))}
+          className="sm:col-span-3 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-2 text-xs font-semibold outline-none focus:border-[var(--ink)]"
+        >
+          {SHORT_MONTHS.map((m, i) => (
+            <option key={m} value={i + 1}>{m}</option>
+          ))}
+        </select>
+        <input
+          type="number"
+          min={1}
+          max={DAYS_IN_MONTH[month - 1]}
+          value={day}
+          onChange={(e) => setDay(Math.max(1, Math.min(DAYS_IN_MONTH[month - 1], Number(e.target.value) || 1)))}
+          placeholder="Day"
+          className="sm:col-span-2 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-2 text-xs outline-none focus:border-[var(--ink)]"
+        />
+        <input
+          type="number"
+          min={1}
+          max={2100}
+          value={year}
+          onChange={(e) => setYear(e.target.value)}
+          placeholder="Year (optional)"
+          className="sm:col-span-3 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-2 text-xs outline-none focus:border-[var(--ink)]"
+        />
+        <select
+          value={kind}
+          onChange={(e) => setKind(e.target.value as typeof kind)}
+          className="sm:col-span-4 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 py-2 text-xs font-semibold outline-none focus:border-[var(--ink)]"
+        >
+          <option value="birthday">Birthday</option>
+          <option value="historic">Historic Event</option>
+          <option value="special">Special Day</option>
+        </select>
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Event title (e.g. Mom's Birthday)"
+          required
+          className="sm:col-span-6 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-3 py-2 text-xs outline-none focus:border-[var(--ink)]"
+        />
+        <input
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Note (optional)"
+          className="sm:col-span-4 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-3 py-2 text-xs outline-none focus:border-[var(--ink)]"
+        />
+        <button
+          type="submit"
+          disabled={saving}
+          className="sm:col-span-2 btn-pop inline-flex items-center justify-center gap-1 rounded-[8px] bg-[var(--green)] px-3 py-2 text-xs font-bold disabled:opacity-50"
+        >
+          {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+          Add
+        </button>
+      </form>
+
+      {/* Events list */}
+      {visibleEvents.length === 0 ? (
+        <p className="text-xs italic text-[var(--muted-ink)]">
+          No special days saved{viewMonth ? ` in ${SHORT_MONTHS[viewMonth - 1]}` : ""}.
+        </p>
+      ) : (
+        <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+          {visibleEvents.map((ev) => (
+            <div
+              key={ev.id}
+              className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-3 py-2 text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="shrink-0 text-[var(--muted-ink)]">
+                  {ev.kind === "birthday" ? (
+                    <Cake className="size-3.5 text-amber-500" />
+                  ) : ev.kind === "historic" ? (
+                    <Landmark className="size-3.5 text-sky-500" />
+                  ) : (
+                    <Sparkles className="size-3.5 text-violet-500" />
+                  )}
+                </span>
+                <span className="shrink-0 rounded bg-[var(--paper-2)] px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums">
+                  {SHORT_MONTHS[ev.month - 1]} {ev.day}{ev.year ? `, ${ev.year}` : ""}
+                </span>
+                <span className="font-semibold truncate">{ev.title}</span>
+                {ev.note && (
+                  <span className="hidden sm:inline text-[11px] text-[var(--muted-ink)] truncate">
+                    — {ev.note}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDelete(ev.id)}
+                className="shrink-0 rounded p-1 text-[var(--muted-ink)] hover:text-destructive"
+                title="Delete event"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

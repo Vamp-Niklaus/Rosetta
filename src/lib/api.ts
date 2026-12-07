@@ -325,6 +325,26 @@ export interface JournalEntryIn {
   hours: number;
 }
 
+export interface AnnualEventOut {
+  id: string;
+  month: number;
+  day: number;
+  year: number | null;
+  title: string;
+  kind: string;
+  note: string;
+  created_at: string;
+}
+
+export interface AnnualEventIn {
+  month: number;
+  day: number;
+  year?: number | null;
+  title: string;
+  kind?: string;
+  note?: string;
+}
+
 export interface CategoryOut {
   id: string;
   name: string;
@@ -486,6 +506,15 @@ export const api = {
     upsert: (date: string, body: JournalEntryIn) =>
       request<JournalEntryOut>(`/journal/${date}`, { method: "PUT", body: JSON.stringify(body) }),
     delete: (date: string) => request<void>(`/journal/${date}`, { method: "DELETE" }),
+  },
+
+  events: {
+    list: () => request<AnnualEventOut[]>("/events"),
+    create: (body: AnnualEventIn) =>
+      request<AnnualEventOut>("/events", { method: "POST", body: JSON.stringify(body) }),
+    patch: (id: string, body: Partial<AnnualEventIn>) =>
+      request<AnnualEventOut>(`/events/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    delete: (id: string) => request<void>(`/events/${id}`, { method: "DELETE" }),
   },
 
   settings: {

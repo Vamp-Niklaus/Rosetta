@@ -34,6 +34,7 @@ func main() {
 	handlers.RegisterFileRoutes(mux)
 	handlers.RegisterVaultRoutes(mux)
 	handlers.RegisterJournalRoutes(mux)
+	handlers.RegisterEventRoutes(mux)
 	handlers.RegisterSettingsRoutes(mux)
 	handlers.RegisterChatRoutes(mux)
 

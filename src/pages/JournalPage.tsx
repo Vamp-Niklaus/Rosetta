@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Flame, Loader2 } from "lucide-react";
+import { Cake, Check, ChevronLeft, ChevronRight, Flame, Landmark, Loader2, Sparkles } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppShell } from "@/components/AppShell";
 import { CodeEditor } from "@/components/CodeEditor";
-import { api, getToken } from "@/lib/api";
+import { api, getToken, type AnnualEventOut } from "@/lib/api";
 import type { JournalEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +47,42 @@ function JournalContent() {
   });
 
   const refresh = useCallback(() => qc.invalidateQueries({ queryKey: KEY }), [qc]);
+
+  const { data: annualEvents = [] } = useQuery<AnnualEventOut[]>({
+    queryKey: ["annual-events"],
+    queryFn: () => api.events.list(),
+    staleTime: 1000 * 60 * 10,
+  });
+
+  const eventsByMonthDay = useMemo(() => {
+    const map = new Map<string, AnnualEventOut[]>();
+    for (const ev of annualEvents) {
+      const k = `${ev.month}-${ev.day}`;
+      const list = map.get(k) ?? [];
+      list.push(ev);
+      map.set(k, list);
+    }
+    return map;
+  }, [annualEvents]);
+
+  const upcomingEvents = useMemo(() => {
+    const out: { event: AnnualEventOut; offset: number; label: string }[] = [];
+    const base = new Date();
+    base.setHours(0, 0, 0, 0);
+    for (let offset = 0; offset <= 7; offset++) {
+      const dt = new Date(base);
+      dt.setDate(base.getDate() + offset);
+      const m = dt.getMonth() + 1;
+      const d = dt.getDate();
+      const list = eventsByMonthDay.get(`${m}-${d}`) ?? [];
+      const shortM = MONTHS[dt.getMonth()].slice(0, 3);
+      const label = offset === 0 ? "Today" : offset === 1 ? "Tomorrow" : `${shortM} ${d}`;
+      for (const event of list) {
+        out.push({ event, offset, label });
+      }
+    }
+    return out;
+  }, [eventsByMonthDay]);
 
   const today = iso(new Date());
   const [selected, setSelected] = useState(today);
@@ -176,6 +212,7 @@ function JournalContent() {
       </div>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[340px_1fr]">
+        <div className="space-y-4">
         <section className="paper-card p-4 h-fit">
           <div className="flex items-center justify-between">
             <button
@@ -204,9 +241,11 @@ function JournalContent() {
               if (day === null) return <span key={i} />;
               const date = iso(new Date(year, month, day));
               const has = byDate.has(date);
+              const dayEvents = eventsByMonthDay.get(`${month + 1}-${day}`) ?? [];
               return (
                 <button
                   key={i}
+                  title={dayEvents.length ? dayEvents.map((ev) => ev.title).join(" • ") : undefined}
                   onClick={() => {
                     if (isDirtyRef.current) flushSave();
                     setSelected(date);
@@ -220,6 +259,9 @@ function JournalContent() {
                   )}
                 >
                   {day}
+                  {dayEvents.length > 0 && (
+                    <span className="absolute right-1 top-1 size-1.5 rounded-full bg-amber-500" />
+                  )}
                   {has && (
                     <span
                       className={cn(
@@ -242,6 +284,59 @@ function JournalContent() {
             Jump to today
           </button>
         </section>
+
+        {/* Upcoming Special Days (Next 7 Days) */}
+        <section className="paper-card p-4">
+          <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--muted-ink)]">
+            Upcoming (Next 7 Days)
+          </h3>
+          {upcomingEvents.length === 0 ? (
+            <p className="mt-2 text-xs text-[var(--muted-ink)] italic">
+              No special days in the next 7 days.
+            </p>
+          ) : (
+            <div className="mt-2.5 space-y-2">
+              {upcomingEvents.map(({ event, offset, label }) => (
+                <div
+                  key={event.id}
+                  className={cn(
+                    "flex items-start justify-between gap-2 rounded-[8px] border px-2.5 py-2 text-xs",
+                    offset === 0
+                      ? "border-[var(--ink)] bg-[var(--sand)]/50"
+                      : "border-[var(--line-strong)] bg-[var(--elevated)]",
+                  )}
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <span className="mt-0.5 shrink-0">
+                      {event.kind === "birthday" ? (
+                        <Cake className="size-3.5 text-amber-500" />
+                      ) : event.kind === "historic" ? (
+                        <Landmark className="size-3.5 text-sky-500" />
+                      ) : (
+                        <Sparkles className="size-3.5 text-violet-500" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-bold truncate">
+                        {event.title}
+                        {event.year ? ` (${event.year})` : ""}
+                      </div>
+                      {event.note && (
+                        <div className="text-[11px] text-[var(--muted-ink)] truncate">
+                          {event.note}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded bg-[var(--paper-2)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums">
+                    {label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+        </div>
 
         <section className="paper-card paper-grid p-4 sm:p-5">
           <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
