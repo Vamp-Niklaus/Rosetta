@@ -9,11 +9,12 @@ import { toast } from "sonner";
 
 interface FileOverlayModalProps {
   item: FileItemOut | null;
+  initialEditing?: boolean;
   onClose: () => void;
   onSaved?: () => void;
 }
 
-export function FileOverlayModal({ item, onClose, onSaved }: FileOverlayModalProps) {
+export function FileOverlayModal({ item, initialEditing = false, onClose, onSaved }: FileOverlayModalProps) {
   const [draft, setDraft] = useState<FileItemOut | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isFullScreen, setIsFullScreen] = useState(false);
@@ -22,12 +23,11 @@ export function FileOverlayModal({ item, onClose, onSaved }: FileOverlayModalPro
 
   useEffect(() => {
     setDraft(item);
-    // Default to edit mode if note/md content is being edited, or view mode if previewing
-    setIsEditing(false);
+    setIsEditing(Boolean(initialEditing));
     setIsFullScreen(false);
     const itemExt = (item?.title?.split(".").pop() || "").toLowerCase();
     setViewMode(itemExt === "txt" ? "original" : "markdown");
-  }, [item]);
+  }, [item, initialEditing]);
 
   if (!item || !draft) return null;
 

@@ -129,6 +129,7 @@ function FilesContent() {
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeOverlayItem, setActiveOverlayItem] = useState<FileItemOut | null>(null);
+  const [overlayEditing, setOverlayEditing] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
 
@@ -745,7 +746,7 @@ function FilesContent() {
               onDrop={(e) => handleDropOnFolder(e, current)}
             >
               {viewMode === "grid" ? (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(144px,1fr))] gap-3">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-2.5">
                   {children.map((f) => {
                     const isSelected = selectedFolderIds.includes(f.id);
                     const isDragTarget = dragOverFolderId === f.id;
@@ -775,57 +776,47 @@ function FilesContent() {
                           navigateFolder(f.id);
                         }}
                         className={cn(
-                          "group relative flex h-[132px] flex-col justify-between rounded-[9px] border-[1.5px] bg-[var(--sand)] p-2.5 cursor-pointer transition-all",
+                          "group relative flex h-[100px] flex-col items-center justify-center rounded-[9px] border-[1.5px] bg-[var(--sand)] px-2 py-2 cursor-pointer transition-all",
                           isSelected
                             ? "btn-pop border-[var(--ink)] ring-2 ring-[var(--ink)]"
                             : "border-[var(--ink)]/75 shadow-[1.5px_2px_0_var(--drop)] hover:-translate-y-0.5 hover:border-[var(--ink)] hover:shadow-[2.5px_3px_0_var(--drop)]",
                           isDragTarget && "ring-2 ring-[var(--ink)] scale-[1.02]",
                         )}
-                        title={`Open folder "${f.name}"`}
+                        title={`Open folder "${f.name}" (${childTotal} ${childTotal === 1 ? "item" : "items"})`}
                       >
-                        {/* Top folder tab accent */}
-                        <div className="flex items-center justify-between">
-                          <button
-                            type="button"
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleSelectFolder(f.id);
-                            }}
-                            aria-label={`Select folder ${f.name}`}
-                            className={cn(
-                              "grid size-5 place-items-center rounded-[5px] border transition-opacity",
-                              isSelected
-                                ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)] opacity-100"
-                                : "border-[var(--ink)]/50 bg-[var(--paper)]/85 text-transparent opacity-0 group-hover:opacity-100",
-                            )}
-                          >
-                            <Check className="size-3" />
-                          </button>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectFolder(f.id);
+                          }}
+                          aria-label={`Select folder ${f.name}`}
+                          className={cn(
+                            "absolute left-1.5 top-1.5 z-10 grid size-5 place-items-center rounded-[5px] border transition-opacity",
+                            isSelected
+                              ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)] opacity-100"
+                              : "border-[var(--ink)]/50 bg-[var(--paper)]/85 text-transparent opacity-0 group-hover:opacity-100",
+                          )}
+                        >
+                          <Check className="size-3" />
+                        </button>
 
-                          <button
-                            type="button"
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => openMenuAt(e, { kind: "folder", folder: f })}
-                            className="grid size-6 place-items-center rounded-[6px] bg-[var(--paper)]/75 text-[var(--ink)] opacity-90 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--paper)] transition-opacity"
-                            title="Folder options"
-                            aria-label={`Options for ${f.name}`}
-                          >
-                            <MoreVertical className="size-3.5" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => openMenuAt(e, { kind: "folder", folder: f })}
+                          className="absolute right-1.5 top-1.5 z-10 grid size-6 place-items-center rounded-[6px] bg-[var(--paper)]/75 text-[var(--ink)] opacity-90 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--paper)] transition-opacity"
+                          title="Folder options"
+                          aria-label={`Options for ${f.name}`}
+                        >
+                          <MoreVertical className="size-3.5" />
+                        </button>
 
-                        <div className="flex flex-col items-center text-center gap-1 my-auto">
-                          <FolderIcon className="size-9 stroke-[1.7] text-[var(--ink)] shrink-0" />
-                          <span className="line-clamp-2 w-full text-[12px] font-extrabold leading-tight text-[var(--ink)] break-words">
-                            {f.name}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between text-[10px] font-bold text-[var(--ink-2)] opacity-75">
-                          <span>FOLDER</span>
-                          <span className="tabular-nums">{childTotal} {childTotal === 1 ? "item" : "items"}</span>
-                        </div>
+                        <FolderIcon className="size-8 stroke-[1.7] text-[var(--ink)] shrink-0" />
+                        <span className="mt-1 line-clamp-2 w-full text-center text-[12px] font-extrabold leading-tight text-[var(--ink)] break-words">
+                          {f.name}
+                        </span>
                       </div>
                     );
                   })}
@@ -854,10 +845,11 @@ function FilesContent() {
                             toggleSelectItem(i.id);
                             return;
                           }
+                          setOverlayEditing(false);
                           openItemDirectly(i);
                         }}
                         className={cn(
-                          "group relative flex h-[132px] flex-col overflow-hidden rounded-[9px] border-[1.5px] cursor-pointer transition-all",
+                          "group relative flex h-[100px] flex-col overflow-hidden rounded-[9px] border-[1.5px] cursor-pointer transition-all",
                           tileTone(i.type),
                           isSelected
                             ? "btn-pop border-[var(--ink)] ring-2 ring-[var(--ink)]"
@@ -865,7 +857,6 @@ function FilesContent() {
                         )}
                         title={i.type === "link" && i.url ? `Open ${i.url}` : `Open "${i.title}"`}
                       >
-                        {/* Overlay Selection Checkbox & Options Menu Button */}
                         <button
                           type="button"
                           onMouseDown={(e) => e.stopPropagation()}
@@ -895,9 +886,8 @@ function FilesContent() {
                           <MoreVertical className="size-3.5" />
                         </button>
 
-                        {/* Top Preview Area: Thumbnail for YouTube/OG/Image OR Crisp Favicon/Type Icon */}
                         {previewImgSrc ? (
-                          <div className="relative h-[68px] w-full shrink-0 border-b border-[var(--ink)]/30 bg-black/20 overflow-hidden">
+                          <div className="relative h-[56px] w-full shrink-0 border-b border-[var(--ink)]/30 bg-black/20 overflow-hidden">
                             <img
                               src={previewImgSrc}
                               alt={i.title}
@@ -908,58 +898,40 @@ function FilesContent() {
                               }}
                             />
                             {faviconUrl && (
-                              <span className="absolute bottom-1 left-1.5 inline-flex items-center gap-1 rounded-[5px] border border-[var(--ink)]/40 bg-[var(--sheet)]/95 px-1.5 py-0.5 text-[9px] font-extrabold text-[var(--ink)]">
+                              <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 rounded-[4px] border border-[var(--ink)]/40 bg-[var(--sheet)]/95 px-1 py-0.5 text-[8.5px] font-extrabold text-[var(--ink)]">
                                 <img
                                   src={faviconUrl}
                                   alt=""
-                                  className="size-3 rounded-xs object-contain"
+                                  className="size-2.5 rounded-xs object-contain"
                                   onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
                                 />
-                                {yt.isPlaylist ? (
-                                  <span className="inline-flex items-center gap-0.5 text-red-600 dark:text-red-400">
-                                    <PlaySquare className="size-2.5" /> PLAYLIST
-                                  </span>
-                                ) : yt.isYouTube ? (
-                                  <span>YOUTUBE</span>
-                                ) : (
-                                  <span>{host}</span>
-                                )}
+                                {yt.isPlaylist && <PlaySquare className="size-2.5 text-red-600 dark:text-red-400" />}
                               </span>
                             )}
                           </div>
                         ) : (
-                          <div className="flex flex-1 flex-col items-center justify-center pt-3">
+                          <div className="flex flex-1 items-center justify-center pt-2">
                             {i.type === "link" && faviconUrl ? (
-                              <div className="grid size-10 place-items-center rounded-[9px] border border-[var(--ink)]/35 bg-white/95 p-1.5 shadow-xs">
+                              <div className="grid size-9 place-items-center rounded-[8px] border border-[var(--ink)]/35 bg-white/95 p-1 shadow-xs">
                                 <img
                                   src={faviconUrl}
                                   alt={host || i.title}
-                                  className="size-6 object-contain"
+                                  className="size-5 object-contain"
                                   onError={(e) => {
                                     (e.currentTarget as HTMLImageElement).style.display = "none";
                                   }}
                                 />
                               </div>
                             ) : (
-                              tileIcon(i.type, "size-8")
+                              tileIcon(i.type, "size-7")
                             )}
                           </div>
                         )}
 
-                        {/* Bottom Title + Type/Host Caption */}
-                        <div className="flex flex-1 flex-col justify-between px-2.5 py-1.5 text-center">
+                        <div className="flex flex-1 items-center justify-center px-2 py-1 text-center">
                           <span className="line-clamp-2 w-full text-[11.5px] font-extrabold leading-tight text-[var(--ink)] break-words">
                             {i.title}
                           </span>
-                          <div className="mt-0.5 flex items-center justify-center gap-1 text-[9.5px] font-bold text-[var(--ink-2)] opacity-80">
-                            <span className="uppercase">{itemTypeLabel(i.type)}</span>
-                            {i.type === "link" && host && (
-                              <>
-                                <span>·</span>
-                                <span className="truncate max-w-[92px]">{host}</span>
-                              </>
-                            )}
-                          </div>
                         </div>
                       </div>
                     );
@@ -1178,7 +1150,11 @@ function FilesContent() {
                 </a>
               )}
               <button
-                onClick={() => { setActiveOverlayItem(contextMenu.item); setContextMenu(null); }}
+                onClick={() => {
+                  setOverlayEditing(true);
+                  setActiveOverlayItem(contextMenu.item);
+                  setContextMenu(null);
+                }}
                 className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left hover:bg-[var(--paper-2)]"
               >
                 <Pencil className="size-4" /> {contextMenu.item.type === "link" ? "Edit Link / Notes" : "Open / Edit"}
@@ -1213,7 +1189,15 @@ function FilesContent() {
         </div>
       )}
 
-      <FileOverlayModal item={activeOverlayItem} onClose={() => setActiveOverlayItem(null)} onSaved={reload} />
+      <FileOverlayModal
+        item={activeOverlayItem}
+        initialEditing={overlayEditing}
+        onClose={() => {
+          setActiveOverlayItem(null);
+          setOverlayEditing(false);
+        }}
+        onSaved={reload}
+      />
 
       <AskDialog
         open={askingFolder}
