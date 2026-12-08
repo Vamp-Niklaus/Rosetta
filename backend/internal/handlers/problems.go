@@ -610,11 +610,16 @@ var (
 	bootstrapCache = make(map[string][]byte)
 )
 
-// InvalidateBootstrapCache clears a user's cached bootstrap JSON in RAM.
+// InvalidateBootstrapCache clears a user's cached bootstrap JSON in RAM and removes the DB snapshot.
 func InvalidateBootstrapCache(uid string) {
 	bootstrapMu.Lock()
 	delete(bootstrapCache, uid)
 	bootstrapMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = db.Get().Collection("sheet_snapshots").DeleteOne(ctx, bson.M{"user_id": uid})
+	}()
 }
 
 var problemProjection = bson.M{
@@ -642,6 +647,20 @@ func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	d := db.Get()
+
+	// Fast-path: 1-document snapshot in MongoDB avoids scanning 1,280+ problem docs on cold Render restarts
+	var snap struct {
+		Raw []byte `bson:"raw"`
+	}
+	if err := d.Collection("sheet_snapshots").FindOne(ctx, bson.M{"user_id": uid}).Decode(&snap); err == nil && len(snap.Raw) > 2 {
+		bootstrapMu.Lock()
+		bootstrapCache[uid] = snap.Raw
+		bootstrapMu.Unlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(snap.Raw)
+		return
+	}
 
 	fetchAll := func() ([]ProblemOut, []ProblemOut, []map[string]any, []map[string]any, map[string]any) {
 		var (
@@ -772,6 +791,20 @@ func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	bootstrapCache[uid] = raw
 	bootstrapMu.Unlock()
+
+	if len(problems) > 0 || len(trashed) > 0 {
+		rawCopy := raw
+		go func() {
+			sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, _ = d.Collection("sheet_snapshots").UpdateOne(
+				sctx,
+				bson.M{"user_id": uid},
+				bson.M{"$set": bson.M{"user_id": uid, "raw": rawCopy, "updated_at": time.Now().UTC()}},
+				options.UpdateOne().SetUpsert(true),
+			)
+		}()
+	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

@@ -65,6 +65,7 @@ export function clearToken() {
     localStorage.removeItem("crate_user_email");
     localStorage.removeItem("rosetta_vault_phrase");
     localStorage.removeItem("rosetta_vault_verifier");
+    localStorage.removeItem("rosetta_sheet_cache_v1");
   }
 }
 

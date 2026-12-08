@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Send, Bot, BookOpen, Check, ChevronDown, ChevronRight, ExternalLink, FileText,
   Folder, FolderOpen, GripVertical, Pencil, Plus, RotateCcw, Search, Star, Trash2, Youtube,
@@ -12,8 +12,8 @@ import { AskDialog, ConfirmDialog } from "@/components/AskDialog";
 import { ResizableSidebar } from "@/components/ResizableSidebar";
 import { type Problem, type Revision, type Status } from "@/lib/types";
 import { SEED, type Difficulty } from "@/lib/seed";
-import { useLocalData, useRefresh } from "@/lib/query";
-import { api, getToken, type CategoryOut } from "@/lib/api";
+import { useRefresh } from "@/lib/query";
+import { api, getToken, type CategoryOut, type SheetBootstrapOut } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CodeEditor } from "@/components/CodeEditor";
@@ -47,6 +47,26 @@ type SheetAction = {
 };
 
 const BOOTSTRAP_KEY = ["sheet-bootstrap"] as const;
+const SHEET_CACHE_KEY = "rosetta_sheet_cache_v1";
+
+type SheetBootstrapData = {
+  problems: Problem[];
+  trashedProblems: Problem[];
+  categories: CategoryOut[];
+  subtopics: { id: string; categoryId: string; name: string }[];
+  uiState: SheetBootstrapOut["ui_state"];
+};
+
+function readSheetCache(): SheetBootstrapData | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const raw = localStorage.getItem(SHEET_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as SheetBootstrapData) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const DIFF_CLASS: Record<string, string> = {
   Easy: "bg-[var(--mint)] text-[var(--ink)]",
   Medium: "bg-[var(--orange)] text-[var(--ink)]",
@@ -101,15 +121,27 @@ const emptyProblem = (category: string, subtopic: string): Problem => ({
 
 export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
   const qc = useQueryClient();
-  const { data: bootstrap, isPending } = useLocalData(BOOTSTRAP_KEY, async () => {
-    const b = await api.problems.bootstrap();
-    return {
-      problems: b.problems.map(normalizeProblem),
-      trashedProblems: b.trashed_problems.map(normalizeProblem),
-      categories: b.categories,
-      subtopics: b.subtopics.map((s) => ({ id: s.id, categoryId: s.category_id, name: s.name })),
-      uiState: b.ui_state,
-    };
+  const { data: bootstrap, isPending } = useQuery<SheetBootstrapData>({
+    queryKey: BOOTSTRAP_KEY,
+    queryFn: async () => {
+      const b = await api.problems.bootstrap();
+      const parsed: SheetBootstrapData = {
+        problems: b.problems.map(normalizeProblem),
+        trashedProblems: b.trashed_problems.map(normalizeProblem),
+        categories: b.categories,
+        subtopics: b.subtopics.map((s) => ({ id: s.id, categoryId: s.category_id, name: s.name })),
+        uiState: b.ui_state,
+      };
+      try {
+        localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify(parsed));
+      } catch {}
+      return parsed;
+    },
+    initialData: readSheetCache,
+    initialDataUpdatedAt: 0,
+    staleTime: 1000 * 60 * 15,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
   });
   const rawProblems = bootstrap?.problems ?? EMPTY_PROBLEMS;
   const problems = rawProblems;
@@ -620,7 +652,11 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
               </div>
             </div>
 
-            {categories.length === 0 ? (
+            {isPending && rawProblems.length === 0 ? (
+              <div className="mt-8 text-center p-12 border border-dashed border-[var(--line-strong)] rounded-lg bg-[var(--sheet)]">
+                <p className="text-sm font-semibold text-[var(--muted-ink)]">Loading your sheet…</p>
+              </div>
+            ) : categories.length === 0 ? (
               <div className="mt-8 text-center p-12 border border-dashed border-[var(--line-strong)] rounded-lg bg-[var(--sheet)]">
                 <p className="text-[var(--ink)] mb-2 font-semibold">Your problem set is currently empty.</p>
                 <p className="text-xs text-[var(--muted-ink)] mb-6">Create your own custom sections to get started.</p>
