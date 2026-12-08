@@ -116,6 +116,13 @@
     transition: background-color 0.2s ease, color 0.2s ease;
   }
 
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+
   input,
   textarea,
   [contenteditable] {

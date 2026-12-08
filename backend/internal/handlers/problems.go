@@ -57,15 +57,19 @@ func firstNonEmpty(vals ...string) string {
 }
 
 func asStringSlice(v any) []string {
-	arr, ok := v.(bson.A)
-	if !ok {
-		if s, ok2 := v.([]string); ok2 {
-			return s
-		}
+	var raw []any
+	switch arr := v.(type) {
+	case bson.A:
+		raw = arr
+	case []any:
+		raw = arr
+	case []string:
+		return arr
+	default:
 		return []string{}
 	}
-	out := make([]string, 0, len(arr))
-	for _, item := range arr {
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
 		if s, ok := item.(string); ok && s != "" {
 			out = append(out, s)
 		}
@@ -74,33 +78,44 @@ func asStringSlice(v any) []string {
 }
 
 func asPracticeLinks(v any) []PracticeLink {
-	arr, ok := v.(bson.A)
-	if !ok {
+	var raw []any
+	switch arr := v.(type) {
+	case bson.A:
+		raw = arr
+	case []any:
+		raw = arr
+	case []PracticeLink:
+		return arr
+	default:
 		return []PracticeLink{}
 	}
-	out := make([]PracticeLink, 0, len(arr))
-	for _, item := range arr {
-		m, ok := item.(bson.D)
-		if !ok {
-			if m2, ok2 := item.(bson.M); ok2 {
-				p, _ := m2["platform"].(string)
-				u, _ := m2["url"].(string)
-				if p != "" || u != "" {
-					out = append(out, PracticeLink{Platform: p, URL: u})
+	out := make([]PracticeLink, 0, len(raw))
+	for _, item := range raw {
+		switch m := item.(type) {
+		case bson.D:
+			var p, u string
+			for _, kv := range m {
+				if kv.Key == "platform" {
+					p, _ = kv.Value.(string)
+				} else if kv.Key == "url" {
+					u, _ = kv.Value.(string)
 				}
 			}
-			continue
-		}
-		var p, u string
-		for _, kv := range m {
-			if kv.Key == "platform" {
-				p, _ = kv.Value.(string)
-			} else if kv.Key == "url" {
-				u, _ = kv.Value.(string)
+			if p != "" || u != "" {
+				out = append(out, PracticeLink{Platform: p, URL: u})
 			}
-		}
-		if p != "" || u != "" {
-			out = append(out, PracticeLink{Platform: p, URL: u})
+		case bson.M:
+			p, _ := m["platform"].(string)
+			u, _ := m["url"].(string)
+			if p != "" || u != "" {
+				out = append(out, PracticeLink{Platform: p, URL: u})
+			}
+		case map[string]any:
+			p, _ := m["platform"].(string)
+			u, _ := m["url"].(string)
+			if p != "" || u != "" {
+				out = append(out, PracticeLink{Platform: p, URL: u})
+			}
 		}
 	}
 	return out

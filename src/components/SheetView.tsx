@@ -577,7 +577,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                   <option value="starred">Starred</option>
                 </select>
                 <button
-                  onClick={() => setEditing(emptyProblem(cat, subtopics[0] ?? "General"))}
+                  onClick={() => setEditing(emptyProblem(cat, activeGroupFocus || subtopics[0] || "General"))}
                   className="btn-pop inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-[var(--green)] px-3 text-sm font-bold text-[var(--ink)]"
                 >
                   <Plus className="size-4" /> Problem
@@ -635,7 +635,14 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
               </div>
             ) : (
               <>
-                <div className="mt-4 rounded-[10px] border border-[var(--line-strong)] bg-[var(--sheet)] p-4">
+                <div className="mt-4 overflow-hidden rounded-[10px] border border-[var(--line-strong)] bg-[var(--sheet)]">
+                  <div className="h-1 w-full bg-[var(--paper-2)]">
+                    <div
+                      className="h-full bg-red-500 transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <div className="p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                     <div className="flex flex-1 items-center gap-3">
                       <span className="font-extrabold text-lg text-[var(--accent-ink)]">{cat} progress</span>
@@ -672,6 +679,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                       style={{ width: `${pct}%` }}
                     />
                   </div>
+                  </div>
                 </div>
 
                 {isPending && <p className="mt-6 text-sm text-[var(--muted-ink)]">Loading your sheet…</p>}
@@ -679,23 +687,39 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                 <div className="mt-6 space-y-6">
                   {grouped.map(([group, rows]) => {
                     const sd = rows.filter((r) => r.status === "done").length;
+                    const subPct = rows.length ? Math.round((sd / rows.length) * 100) : 0;
                     return (
                       <section
                         key={group}
                         id={`sheet-group-${encodeURIComponent(group)}`}
-                        className="rounded-[12px] border border-[var(--line-strong)] bg-[var(--sheet)] p-3 sm:p-4 shadow-sm"
+                        className="overflow-hidden rounded-[12px] border border-[var(--line-strong)] bg-[var(--sheet)] shadow-sm"
                       >
-                        <div className="mb-2 flex items-center justify-between">
+                        <div className="h-1 w-full bg-[var(--paper-2)]">
+                          <div
+                            className="h-full bg-red-500 transition-all duration-300"
+                            style={{ width: `${subPct}%` }}
+                          />
+                        </div>
+                        <div className="p-3 sm:p-4">
+                        <div
+                          onClick={() => handleToggleCollapse(group)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              handleToggleCollapse(group);
+                            }
+                          }}
+                          className="mb-2 flex w-full cursor-pointer select-none items-center justify-between gap-2 rounded-[8px] px-1 py-0.5 transition-colors hover:bg-[var(--paper-2)]/60"
+                        >
                           <div className="flex w-full items-center gap-3">
-                            <button
-                              onClick={() => handleToggleCollapse(group)}
-                              className="flex items-center gap-2 text-base sm:text-lg font-extrabold uppercase tracking-wide text-[var(--ink)] hover:text-[var(--accent-ink)] transition-colors"
-                            >
+                            <span className="flex items-center gap-2 text-base sm:text-lg font-extrabold uppercase tracking-wide text-[var(--ink)]">
                               {collapsedGroups[group] ? <ChevronRight className="size-5" /> : <ChevronDown className="size-5" />}
                               {group}
-                            </button>
+                            </span>
                             {editMode && (
-                              <div className="ml-auto flex items-center gap-2 pr-4">
+                              <div className="ml-auto flex items-center gap-2 pr-4" onClick={(e) => e.stopPropagation()}>
                                 <button
                                   onClick={() => setRenamingSubtopic(group)}
                                   className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--sand)]"
@@ -855,6 +879,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                             </table>
                           </div>
                         )}
+                        </div>
                       </section>
                     );
                   })}
@@ -1175,7 +1200,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
 
       {/* Floating Add Problem button — accessible anywhere without scrolling to top */}
       <button
-        onClick={() => setEditing(emptyProblem(cat, subtopics[0] ?? "General"))}
+        onClick={() => setEditing(emptyProblem(cat, activeGroupFocus || subtopics[0] || "General"))}
         title="Add Problem"
         className="btn-pop fixed bottom-5 right-5 z-30 inline-flex h-11 items-center gap-1.5 rounded-full bg-[var(--green)] px-4 text-sm font-extrabold text-[var(--ink)] shadow-lg"
       >
@@ -1439,54 +1464,66 @@ function ProblemModal({
             </Field>
             <div className="sm:col-span-2 space-y-2">
               <label className="text-xs font-medium text-muted-foreground">Practice links (Platform + URL)</label>
-              {(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : [])).map((l, i) => (
-                <div key={i} className="flex gap-2 items-center">
-                  <input
-                    value={l.platform}
-                    placeholder="Platform (auto)"
-                    onChange={(e) => {
-                      const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
-                      links[i] = { ...links[i], platform: e.target.value };
-                      set({ practiceLinks: links });
-                    }}
-                    className={cn(inputCls, "w-1/3")}
-                  />
-                  <input
-                    value={l.url}
-                    placeholder="https://lightoj.com/problem/..."
-                    onChange={(e) => {
-                      const url = e.target.value;
-                      const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
-                      const autoPlat = !links[i].platform?.trim() && url.trim() ? detectPlatform(url) : links[i].platform;
-                      links[i] = { ...links[i], url, platform: autoPlat };
-                      set({ practiceLinks: links });
-                    }}
-                    className={cn(inputCls, "flex-1")}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
-                      links.splice(i, 1);
-                      set({ practiceLinks: links });
-                    }}
-                    className="text-muted-foreground hover:text-destructive p-1 rounded transition-colors"
-                  >
-                    <Trash2 className="size-4" />
-                  </button>
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={() => {
-                  const links = [...(value.practiceLinks || (value.practiceUrl ? [{ platform: value.platform || "Practice", url: value.practiceUrl }] : []))];
-                  links.push({ platform: "", url: "" });
-                  set({ practiceLinks: links });
-                }}
-                className="text-[11px] font-medium text-[var(--accent-ink)] hover:underline inline-flex items-center gap-1 mt-1"
-              >
-                <Plus className="size-3" /> Add Link
-              </button>
+              {(() => {
+                const baseLinks =
+                  value.practiceLinks && value.practiceLinks.length > 0
+                    ? value.practiceLinks
+                    : value.practiceUrl
+                      ? [{ platform: value.platform || "Practice", url: value.practiceUrl }]
+                      : [];
+                const last = baseLinks[baseLinks.length - 1];
+                const displayLinks =
+                  !last || last.url.trim() !== "" || last.platform.trim() !== ""
+                    ? [...baseLinks, { platform: "", url: "" }]
+                    : baseLinks;
+
+                return displayLinks.map((l, i) => {
+                  const touched = l.url.trim() !== "" || l.platform.trim() !== "";
+                  return (
+                    <div key={i} className="flex gap-2 items-center">
+                      <input
+                        value={l.platform}
+                        placeholder="Platform (auto)"
+                        onChange={(e) => {
+                          const next = [...displayLinks];
+                          next[i] = { ...next[i], platform: e.target.value };
+                          set({ practiceLinks: next });
+                        }}
+                        className={cn(inputCls, "w-1/3")}
+                      />
+                      <input
+                        value={l.url}
+                        placeholder="https://lightoj.com/problem/..."
+                        onChange={(e) => {
+                          const url = e.target.value;
+                          const next = [...displayLinks];
+                          const autoPlat =
+                            !next[i].platform?.trim() && url.trim()
+                              ? detectPlatform(url)
+                              : next[i].platform;
+                          next[i] = { ...next[i], url, platform: autoPlat };
+                          set({ practiceLinks: next });
+                        }}
+                        className={cn(inputCls, "flex-1")}
+                      />
+                      {touched && (
+                        <button
+                          type="button"
+                          title="Remove link"
+                          onClick={() => {
+                            const next = [...displayLinks];
+                            next.splice(i, 1);
+                            set({ practiceLinks: next });
+                          }}
+                          className="text-muted-foreground hover:text-destructive p-1 rounded transition-colors"
+                        >
+                          <Trash2 className="size-4" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                });
+              })()}
             </div>
             <Field label="Article link" className="sm:col-span-2">
               <input value={value.articleUrl} onChange={(e) => set({ articleUrl: e.target.value })} className={inputCls} />
