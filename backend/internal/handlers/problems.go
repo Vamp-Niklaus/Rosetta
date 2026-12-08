@@ -656,11 +656,11 @@ func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer cur.Close(ctx)
-			var docs []problemDoc
+			var docs []bson.M
 			if err := cur.All(ctx, &docs); err == nil {
 				problems = make([]ProblemOut, 0, len(docs))
-				for i := range docs {
-					out := docs[i].toOut()
+				for _, doc := range docs {
+					out := problemFromBson(doc)
 					if out.Deleted {
 						trashed = append(trashed, out)
 					} else {
