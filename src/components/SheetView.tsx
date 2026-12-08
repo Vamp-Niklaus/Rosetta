@@ -2,7 +2,7 @@ import { useMemo, useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Send, Bot, BookOpen, Check, ChevronDown, ChevronRight, ExternalLink, FileText,
-  Folder, FolderOpen, GripVertical, Pencil, Plus, RotateCcw, Search, Star, Trash2, Youtube,
+  Folder, FolderOpen, GripVertical, Maximize2, Minimize2, Pencil, Plus, RotateCcw, Search, Star, Trash2, Youtube,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AnimatePresence } from "framer-motion";
@@ -1332,29 +1332,56 @@ function NoteModal({
   onSave: (text: string) => void;
 }) {
   const [text, setText] = useState("");
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setText(problem?.note ?? "");
+    setExpanded(false);
+  }, [problem]);
+
   return (
     <Dialog open={!!problem} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-3xl" onOpenAutoFocus={() => setText(problem?.note ?? "")}>
-        <DialogHeader>
-          <DialogTitle className="text-base font-semibold">{problem?.title}</DialogTitle>
+      <DialogContent
+        className={cn(
+          "flex flex-col overflow-hidden",
+          expanded
+            ? "w-[90vw] max-w-[90vw] h-[90vh] max-h-[90vh]"
+            : "max-w-3xl max-h-[85vh]",
+        )}
+      >
+        <DialogHeader className="shrink-0 pr-8">
+          <div className="flex items-center justify-between gap-2">
+            <DialogTitle className="text-base font-semibold truncate">{problem?.title}</DialogTitle>
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              title={expanded ? "Default size" : "Expand (90% screen)"}
+              className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors shrink-0"
+            >
+              {expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              <span className="hidden sm:inline">{expanded ? "Restore" : "Expand"}</span>
+            </button>
+          </div>
         </DialogHeader>
-        <div className="py-2">
+        <div className="flex-1 min-h-0 overflow-y-auto py-1">
           <CodeEditor
             mode="prose"
             value={text}
             onChange={setText}
-            minHeight="320px"
+            minHeight={expanded ? "100%" : "320px"}
             className="w-full rounded-md border border-border"
           />
         </div>
-        <div className="flex justify-end gap-2">
+        <div className="shrink-0 flex justify-end gap-2 pt-2">
           <button
+            type="button"
             onClick={onClose}
             className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
           >
             Cancel
           </button>
           <button
+            type="button"
             onClick={() => onSave(text)}
             className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
           >
