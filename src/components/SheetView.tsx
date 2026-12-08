@@ -635,36 +635,35 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
               </div>
             ) : (
               <>
-                <div className="mt-4 overflow-hidden rounded-[10px] border border-[var(--line-strong)] bg-[var(--sheet)]">
-                  <div className="h-1 w-full bg-[var(--paper-2)]">
+                <div className="mt-3 overflow-hidden rounded-[10px] border border-[var(--line-strong)] bg-[var(--sheet)]">
+                  <div className="h-[3px] w-full bg-[var(--paper-2)]">
                     <div
                       className="h-full bg-red-500 transition-all duration-300"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
-                  <div className="p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <div className="flex flex-1 items-center gap-3">
-                      <span className="font-extrabold text-lg text-[var(--accent-ink)]">{cat} progress</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                    <div className="flex flex-1 items-center gap-2.5 min-w-0">
+                      <span className="font-extrabold text-sm text-[var(--accent-ink)] truncate">{cat} progress</span>
                       {editMode && (
-                        <div className="ml-auto flex items-center gap-2 pr-2">
+                        <div className="ml-auto flex items-center gap-1.5 pr-1">
                           <button
                             onClick={() => setAddingSubtopic(true)}
-                            className="rounded-[7px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--green)] transition-colors"
+                            className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--green)] transition-colors"
                           >
-                            <Plus className="inline size-3 mr-1" /> Add sub section
+                            <Plus className="inline size-3 mr-0.5" /> Sub section
                           </button>
                           <button
                             onClick={() => setRenamingSection(true)}
-                            className="rounded-[7px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--sand)] transition-colors"
+                            className="rounded-[6px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--sand)] transition-colors"
                           >
                             Rename
                           </button>
                           <button
                             onClick={() => setDeletingSection(true)}
-                            className="rounded-[7px] border border-destructive/30 bg-destructive/10 px-2.5 py-1 text-xs font-semibold text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors"
+                            className="rounded-[6px] border border-destructive/30 bg-destructive/10 px-2 py-0.5 text-[11px] font-semibold text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors"
                           >
-                            Delete Section
+                            Delete
                           </button>
                         </div>
                       )}
@@ -672,13 +671,6 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
                     <span className="shrink-0 font-mono text-xs font-bold text-[var(--ink)]">
                       {done}/{inCat.length} solved · {pct}%
                     </span>
-                  </div>
-                  <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full border border-[var(--ink)]/25 bg-[var(--paper-2)]">
-                    <div
-                      className="h-full bg-[var(--accent-ink)] transition-all"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
                   </div>
                 </div>
 
