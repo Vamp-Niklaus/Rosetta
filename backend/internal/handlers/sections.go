@@ -71,6 +71,7 @@ func handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"id":         res.InsertedID.(bson.ObjectID).Hex(),
 		"name":       name,
@@ -127,6 +128,7 @@ func handleRenameCategory(w http.ResponseWriter, r *http.Request) {
 			bson.M{"$set": bson.M{"category": name, "section": name}},
 		)
 	}
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"id":         oid.Hex(),
 		"name":       docStr(updated, "name"),
@@ -150,6 +152,7 @@ func handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = d.Collection("subtopics").DeleteMany(r.Context(), bson.M{"category_id": cidHex})
 	_, _ = d.Collection("categories").DeleteOne(r.Context(), bson.M{"_id": oid})
+	InvalidateBootstrapCache(uid)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -218,6 +221,7 @@ func handleCreateSubtopic(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"id":          res.InsertedID.(bson.ObjectID).Hex(),
 		"category_id": cidHex,
@@ -289,6 +293,7 @@ func handleRenameSubtopic(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"id":          oid.Hex(),
 		"category_id": docStr(updated, "category_id"),
@@ -303,10 +308,12 @@ func handleDeleteSubtopic(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, "Invalid ID")
 		return
 	}
-	res, err := db.Get().Collection("subtopics").DeleteOne(r.Context(), bson.M{"_id": oid, "user_id": auth.GetUserID(r)})
+	uid := auth.GetUserID(r)
+	res, err := db.Get().Collection("subtopics").DeleteOne(r.Context(), bson.M{"_id": oid, "user_id": uid})
 	if err != nil || res.DeletedCount == 0 {
 		httpx.WriteError(w, http.StatusNotFound, "Subtopic not found")
 		return
 	}
+	InvalidateBootstrapCache(uid)
 	w.WriteHeader(http.StatusNoContent)
 }

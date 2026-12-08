@@ -136,7 +136,7 @@ func lookupUser(ctx context.Context, sub string) (*UserDoc, error) {
 	return &u, nil
 }
 
-// RequireUser middleware authenticates the Bearer access token.
+// RequireUser middleware authenticates the Bearer access token in RAM (no DB round-trip).
 func RequireUser(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := extractBearer(r)
@@ -155,20 +155,31 @@ func RequireUser(next http.HandlerFunc) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusUnauthorized, "Invalid token")
 			return
 		}
-		u, err := lookupUser(r.Context(), sub)
+		if _, err := bson.ObjectIDFromHex(sub); err != nil {
+			httpx.WriteError(w, http.StatusUnauthorized, "Invalid token")
+			return
+		}
+		ctx := context.WithValue(r.Context(), UserIDCtxKey, sub)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+// RequireUserDoc middleware authenticates and loads the full UserDoc from MongoDB.
+func RequireUserDoc(next http.HandlerFunc) http.HandlerFunc {
+	return RequireUser(func(w http.ResponseWriter, r *http.Request) {
+		u, err := lookupUser(r.Context(), GetUserID(r))
 		if err != nil {
 			httpx.WriteError(w, http.StatusUnauthorized, "User not found")
 			return
 		}
 		ctx := context.WithValue(r.Context(), UserCtxKey, u)
-		ctx = context.WithValue(ctx, UserIDCtxKey, u.ID.Hex())
 		next(w, r.WithContext(ctx))
-	}
+	})
 }
 
 // RequireRosettaEditor middleware authenticates and checks ADMIN_EMAILS if configured.
 func RequireRosettaEditor(next http.HandlerFunc) http.HandlerFunc {
-	return RequireUser(func(w http.ResponseWriter, r *http.Request) {
+	return RequireUserDoc(func(w http.ResponseWriter, r *http.Request) {
 		u := GetUser(r)
 		adminEmails := strings.TrimSpace(os.Getenv("ADMIN_EMAILS"))
 		if adminEmails != "" && !IsAdminUser(u) {

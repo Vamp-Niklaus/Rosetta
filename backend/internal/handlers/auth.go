@@ -41,7 +41,7 @@ func RegisterAuthRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/google", handleGoogleLogin)
 	mux.HandleFunc("POST /api/v1/auth/refresh", handleRefresh)
 	mux.HandleFunc("POST /api/v1/auth/logout", handleLogout)
-	mux.HandleFunc("GET /api/v1/auth/me", auth.RequireUser(handleMe))
+	mux.HandleFunc("GET /api/v1/auth/me", auth.RequireUserDoc(handleMe))
 }
 
 func handleRegister(w http.ResponseWriter, r *http.Request) {

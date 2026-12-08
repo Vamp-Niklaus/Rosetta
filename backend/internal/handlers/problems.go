@@ -515,140 +515,252 @@ func ensureCatAndSub(ctx context.Context, userID, cat, sub string) {
 	}
 }
 
-// handleProblemsBootstrap fetches problems, trashedProblems, categories, subtopics, and uiState in parallel!
+// typed BSON struct avoids slow bson.M map reflection on 1,275+ docs
+type problemDoc struct {
+	ID            bson.ObjectID  `bson:"_id"`
+	Category      string         `bson:"category"`
+	Section       string         `bson:"section"`
+	Subtopic      string         `bson:"subtopic"`
+	Subsection    string         `bson:"subsection"`
+	Title         string         `bson:"title"`
+	Problem       string         `bson:"problem"`
+	Platform      string         `bson:"platform"`
+	PracticeURL   string         `bson:"practice_url"`
+	ArticleURL    string         `bson:"article_url"`
+	YoutubeURL    string         `bson:"youtube_url"`
+	Difficulty    string         `bson:"difficulty"`
+	Status        string         `bson:"status"`
+	Starred       bool           `bson:"starred"`
+	Note          string         `bson:"note"`
+	Revision      string         `bson:"revision"`
+	Order         int64          `bson:"order"`
+	Algos         []string       `bson:"algos"`
+	Algorithms    []string       `bson:"algorithms"`
+	Deleted       bool           `bson:"deleted"`
+	PracticeLinks []PracticeLink `bson:"practice_links"`
+	Sources       []PracticeLink `bson:"sources"`
+	CreatedAt     time.Time      `bson:"created_at"`
+}
+
+func (p *problemDoc) toOut() ProblemOut {
+	cat := firstNonEmpty(p.Category, p.Section)
+	sub := firstNonEmpty(p.Subtopic, p.Subsection)
+	title := firstNonEmpty(p.Title, p.Problem)
+	links := p.PracticeLinks
+	if len(links) == 0 {
+		links = p.Sources
+	}
+	if links == nil {
+		links = []PracticeLink{}
+	}
+	algos := p.Algos
+	if len(algos) == 0 {
+		algos = p.Algorithms
+	}
+	if algos == nil {
+		algos = []string{}
+	}
+	plat := p.Platform
+	purl := p.PracticeURL
+	if plat == "" && len(links) > 0 {
+		plat = links[0].Platform
+	}
+	if purl == "" && len(links) > 0 {
+		purl = links[0].URL
+	}
+	return ProblemOut{
+		ID:            p.ID.Hex(),
+		Category:      cat,
+		Subtopic:      sub,
+		Title:         title,
+		Platform:      plat,
+		PracticeURL:   purl,
+		ArticleURL:    p.ArticleURL,
+		YoutubeURL:    p.YoutubeURL,
+		Difficulty:    firstNonEmpty(p.Difficulty, "Medium"),
+		Status:        firstNonEmpty(p.Status, "unsolved"),
+		Starred:       p.Starred,
+		Note:          p.Note,
+		Revision:      firstNonEmpty(p.Revision, "Unrevised"),
+		Order:         p.Order,
+		Algos:         algos,
+		Deleted:       p.Deleted,
+		PracticeLinks: links,
+		CreatedAt:     p.CreatedAt,
+	}
+}
+
+var (
+	bootstrapMu    sync.RWMutex
+	bootstrapCache = make(map[string][]byte)
+)
+
+// InvalidateBootstrapCache clears a user's cached bootstrap JSON in RAM.
+func InvalidateBootstrapCache(uid string) {
+	bootstrapMu.Lock()
+	delete(bootstrapCache, uid)
+	bootstrapMu.Unlock()
+}
+
+var problemProjection = bson.M{
+	"category": 1, "section": 1, "subtopic": 1, "subsection": 1,
+	"title": 1, "problem": 1, "platform": 1, "practice_url": 1,
+	"article_url": 1, "youtube_url": 1, "difficulty": 1, "status": 1,
+	"starred": 1, "note": 1, "revision": 1, "order": 1,
+	"algos": 1, "algorithms": 1, "deleted": 1,
+	"practice_links": 1, "sources": 1, "created_at": 1,
+}
+
+// handleProblemsBootstrap fetches problems, trashedProblems, categories, subtopics, and uiState in parallel, with in-RAM caching!
 func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	uid := auth.GetUserID(r)
+
+	bootstrapMu.RLock()
+	if cached, ok := bootstrapCache[uid]; ok {
+		bootstrapMu.RUnlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(cached)
+		return
+	}
+	bootstrapMu.RUnlock()
+
+	ctx := r.Context()
 	d := db.Get()
 
-	c, _ := d.Collection("problems").CountDocuments(ctx, bson.M{"user_id": uid})
-	if c == 0 {
-		_, _ = seedUserProblems(ctx, uid, false)
+	fetchAll := func() ([]ProblemOut, []ProblemOut, []map[string]any, []map[string]any, map[string]any) {
+		var (
+			wg         sync.WaitGroup
+			problems   = []ProblemOut{}
+			trashed    = []ProblemOut{}
+			categories = []map[string]any{}
+			subtopics  = []map[string]any{}
+			uiState    = map[string]any{
+				"active_mode":            "dsa",
+				"selected_category_dsa":  "",
+				"selected_category_algo": "",
+				"collapsed_groups":       map[string]bool{},
+			}
+		)
+
+		wg.Add(4)
+
+		go func() {
+			defer wg.Done()
+			opts := options.Find().
+				SetSort(bson.D{{Key: "order", Value: 1}}).
+				SetBatchSize(2500).
+				SetProjection(problemProjection)
+			cur, err := d.Collection("problems").Find(ctx, bson.M{"user_id": uid}, opts)
+			if err != nil {
+				return
+			}
+			defer cur.Close(ctx)
+			var docs []problemDoc
+			if err := cur.All(ctx, &docs); err == nil {
+				problems = make([]ProblemOut, 0, len(docs))
+				for i := range docs {
+					out := docs[i].toOut()
+					if out.Deleted {
+						trashed = append(trashed, out)
+					} else {
+						problems = append(problems, out)
+					}
+				}
+			}
+		}()
+
+		go func() {
+			defer wg.Done()
+			cur, err := d.Collection("categories").Find(ctx, bson.M{"user_id": uid}, options.Find().SetBatchSize(200))
+			if err != nil {
+				return
+			}
+			defer cur.Close(ctx)
+			var docs []bson.M
+			if err := cur.All(ctx, &docs); err == nil {
+				categories = make([]map[string]any, 0, len(docs))
+				for _, doc := range docs {
+					oid, _ := doc["_id"].(bson.ObjectID)
+					categories = append(categories, map[string]any{
+						"id":         oid.Hex(),
+						"name":       docStr(doc, "name"),
+						"created_at": docTime(doc, "created_at"),
+					})
+				}
+			}
+		}()
+
+		go func() {
+			defer wg.Done()
+			cur, err := d.Collection("subtopics").Find(ctx, bson.M{"user_id": uid}, options.Find().SetBatchSize(500))
+			if err != nil {
+				return
+			}
+			defer cur.Close(ctx)
+			var docs []bson.M
+			if err := cur.All(ctx, &docs); err == nil {
+				subtopics = make([]map[string]any, 0, len(docs))
+				for _, doc := range docs {
+					oid, _ := doc["_id"].(bson.ObjectID)
+					subtopics = append(subtopics, map[string]any{
+						"id":          oid.Hex(),
+						"category_id": docStr(doc, "category_id"),
+						"name":        docStr(doc, "name"),
+						"created_at":  docTime(doc, "created_at"),
+					})
+				}
+			}
+		}()
+
+		go func() {
+			defer wg.Done()
+			var doc bson.M
+			if err := d.Collection("user_ui_state").FindOne(ctx, bson.M{"user_id": uid}).Decode(&doc); err == nil {
+				if m := docStr(doc, "active_mode"); m != "" {
+					uiState["active_mode"] = m
+				}
+				uiState["selected_category_dsa"] = docStr(doc, "selected_category_dsa")
+				uiState["selected_category_algo"] = docStr(doc, "selected_category_algo")
+				if cg, ok := doc["collapsed_groups"]; ok && cg != nil {
+					uiState["collapsed_groups"] = cg
+				}
+			}
+		}()
+
+		wg.Wait()
+		return problems, trashed, categories, subtopics, uiState
 	}
 
-	var (
-		wg          sync.WaitGroup
-		problems    = []ProblemOut{}
-		trashed     = []ProblemOut{}
-		categories  = []map[string]any{}
-		subtopics   = []map[string]any{}
-		uiState     = map[string]any{
-			"active_mode":             "dsa",
-			"selected_category_dsa":   "",
-			"selected_category_algo":  "",
-			"collapsed_groups":        map[string]bool{},
+	problems, trashed, categories, subtopics, uiState := fetchAll()
+	if len(problems) == 0 && len(trashed) == 0 {
+		if n, _ := seedUserProblems(ctx, uid, false); n > 0 {
+			problems, trashed, categories, subtopics, uiState = fetchAll()
 		}
-	)
+	}
 
-	wg.Add(5)
-
-	go func() {
-		defer wg.Done()
-		cur, err := d.Collection("problems").Find(
-			ctx,
-			bson.M{"user_id": uid, "deleted": bson.M{"$ne": true}},
-			options.Find().SetSort(bson.D{{Key: "order", Value: 1}}),
-		)
-		if err != nil {
-			return
-		}
-		defer cur.Close(ctx)
-		var docs []bson.M
-		if err := cur.All(ctx, &docs); err == nil {
-			problems = make([]ProblemOut, 0, len(docs))
-			for _, doc := range docs {
-				problems = append(problems, problemFromBson(doc))
-			}
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		cur, err := d.Collection("problems").Find(
-			ctx,
-			bson.M{"user_id": uid, "deleted": true},
-			options.Find().SetSort(bson.D{{Key: "order", Value: 1}}),
-		)
-		if err != nil {
-			return
-		}
-		defer cur.Close(ctx)
-		var docs []bson.M
-		if err := cur.All(ctx, &docs); err == nil {
-			trashed = make([]ProblemOut, 0, len(docs))
-			for _, doc := range docs {
-				trashed = append(trashed, problemFromBson(doc))
-			}
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		cur, err := d.Collection("categories").Find(ctx, bson.M{"user_id": uid})
-		if err != nil {
-			return
-		}
-		defer cur.Close(ctx)
-		var docs []bson.M
-		if err := cur.All(ctx, &docs); err == nil {
-			categories = make([]map[string]any, 0, len(docs))
-			for _, doc := range docs {
-				oid, _ := doc["_id"].(bson.ObjectID)
-				categories = append(categories, map[string]any{
-					"id":         oid.Hex(),
-					"name":       docStr(doc, "name"),
-					"created_at": docTime(doc, "created_at"),
-				})
-			}
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		cur, err := d.Collection("subtopics").Find(ctx, bson.M{"user_id": uid})
-		if err != nil {
-			return
-		}
-		defer cur.Close(ctx)
-		var docs []bson.M
-		if err := cur.All(ctx, &docs); err == nil {
-			subtopics = make([]map[string]any, 0, len(docs))
-			for _, doc := range docs {
-				oid, _ := doc["_id"].(bson.ObjectID)
-				subtopics = append(subtopics, map[string]any{
-					"id":          oid.Hex(),
-					"category_id": docStr(doc, "category_id"),
-					"name":        docStr(doc, "name"),
-					"created_at":  docTime(doc, "created_at"),
-				})
-			}
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		var doc bson.M
-		if err := d.Collection("user_ui_state").FindOne(ctx, bson.M{"user_id": uid}).Decode(&doc); err == nil {
-			if m := docStr(doc, "active_mode"); m != "" {
-				uiState["active_mode"] = m
-			}
-			uiState["selected_category_dsa"] = docStr(doc, "selected_category_dsa")
-			uiState["selected_category_algo"] = docStr(doc, "selected_category_algo")
-			if cg, ok := doc["collapsed_groups"]; ok && cg != nil {
-				uiState["collapsed_groups"] = cg
-			}
-		}
-	}()
-
-	wg.Wait()
-
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+	raw, err := json.Marshal(map[string]any{
 		"problems":         problems,
 		"trashed_problems": trashed,
 		"categories":       categories,
 		"subtopics":        subtopics,
 		"ui_state":         uiState,
 	})
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	bootstrapMu.Lock()
+	if len(bootstrapCache) >= 200 {
+		bootstrapCache = make(map[string][]byte)
+	}
+	bootstrapCache[uid] = raw
+	bootstrapMu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
 }
 
 func handleListProblems(w http.ResponseWriter, r *http.Request) {
@@ -717,6 +829,7 @@ func handleSeedProblems(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "seeded_count": n})
 }
 
@@ -786,6 +899,7 @@ func handleCreateProblem(w http.ResponseWriter, r *http.Request) {
 	}
 	doc["_id"] = res.InsertedID
 	ensureCatAndSub(r.Context(), uid, cat, sub)
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusCreated, problemFromBson(doc))
 }
 
@@ -805,6 +919,7 @@ func handleDeleteProblemSection(w http.ResponseWriter, r *http.Request) {
 			_, _ = d.Collection("categories").DeleteOne(r.Context(), bson.M{"_id": oid})
 		}
 	}
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -814,6 +929,7 @@ func handleDeleteAllProblems(w http.ResponseWriter, r *http.Request) {
 	_, _ = d.Collection("problems").UpdateMany(r.Context(), bson.M{"user_id": uid}, bson.M{"$set": bson.M{"deleted": true}})
 	_, _ = d.Collection("categories").DeleteMany(r.Context(), bson.M{"user_id": uid})
 	_, _ = d.Collection("subtopics").DeleteMany(r.Context(), bson.M{"user_id": uid})
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -824,6 +940,7 @@ func handleEmptyTrash(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "deleted_count": res.DeletedCount})
 }
 
@@ -841,6 +958,7 @@ func handleRestoreAll(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -870,6 +988,7 @@ func handleBulkStatus(w http.ResponseWriter, r *http.Request) {
 		bson.M{"_id": bson.M{"$in": oids}, "user_id": uid},
 		bson.M{"$set": bson.M{"status": status}},
 	)
+	InvalidateBootstrapCache(uid)
 	cur, err := db.Get().Collection("problems").Find(r.Context(), bson.M{"_id": bson.M{"$in": oids}, "user_id": uid})
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
@@ -956,6 +1075,7 @@ func handleSyncProblems(w http.ResponseWriter, r *http.Request) {
 
 	if len(models) > 0 {
 		_, _ = col.BulkWrite(r.Context(), models)
+		InvalidateBootstrapCache(uid)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "synced": len(models)})
 }
@@ -1039,10 +1159,11 @@ func handlePatchProblem(w http.ResponseWriter, r *http.Request) {
 		b["algos"] = v
 	}
 
+	uid := auth.GetUserID(r)
 	var updated bson.M
 	err = db.Get().Collection("problems").FindOneAndUpdate(
 		r.Context(),
-		bson.M{"_id": oid, "user_id": auth.GetUserID(r)},
+		bson.M{"_id": oid, "user_id": uid},
 		bson.M{"$set": b},
 		options.FindOneAndUpdate().SetReturnDocument(options.After),
 	).Decode(&updated)
@@ -1050,6 +1171,7 @@ func handlePatchProblem(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusNotFound, "Problem not found")
 		return
 	}
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusOK, problemFromBson(updated))
 }
 
@@ -1072,6 +1194,7 @@ func handleRestoreProblem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ensureCatAndSub(r.Context(), uid, firstNonEmpty(docStr(updated, "category"), docStr(updated, "section")), firstNonEmpty(docStr(updated, "subtopic"), docStr(updated, "subsection")))
+	InvalidateBootstrapCache(uid)
 	httpx.WriteJSON(w, http.StatusOK, problemFromBson(updated))
 }
 
@@ -1095,6 +1218,7 @@ func handleDeleteProblem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	InvalidateBootstrapCache(uid)
 	w.WriteHeader(http.StatusNoContent)
 }
 

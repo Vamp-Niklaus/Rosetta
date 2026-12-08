@@ -63,6 +63,7 @@ func ensureIndexes(ctx context.Context, d *mongo.Database) {
 		_, _ = d.Collection(col).Indexes().CreateOne(ctx, mongo.IndexModel{Keys: keys, Options: opts})
 	}
 	idx("users", bson.D{{Key: "email", Value: 1}}, true)
+	idx("problems", bson.D{{Key: "user_id", Value: 1}, {Key: "order", Value: 1}}, false)
 	idx("problems", bson.D{{Key: "user_id", Value: 1}, {Key: "deleted", Value: 1}, {Key: "order", Value: 1}}, false)
 	idx("problems", bson.D{{Key: "user_id", Value: 1}, {Key: "category", Value: 1}}, false)
 	idx("categories", bson.D{{Key: "user_id", Value: 1}}, false)

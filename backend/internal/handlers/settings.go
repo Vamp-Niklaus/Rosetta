@@ -13,9 +13,9 @@ import (
 )
 
 func RegisterSettingsRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/settings/profile", auth.RequireUser(handleMe))
-	mux.HandleFunc("PATCH /api/v1/settings/profile", auth.RequireUser(handlePatchProfile))
-	mux.HandleFunc("PATCH /api/v1/settings/password", auth.RequireUser(handleChangePassword))
+	mux.HandleFunc("GET /api/v1/settings/profile", auth.RequireUserDoc(handleMe))
+	mux.HandleFunc("PATCH /api/v1/settings/profile", auth.RequireUserDoc(handlePatchProfile))
+	mux.HandleFunc("PATCH /api/v1/settings/password", auth.RequireUserDoc(handleChangePassword))
 	mux.HandleFunc("GET /api/v1/settings/ui-state", auth.RequireUser(handleGetUIState))
 	mux.HandleFunc("PATCH /api/v1/settings/ui-state", auth.RequireUser(handlePatchUIState))
 }
@@ -131,6 +131,7 @@ func handlePatchUIState(w http.ResponseWriter, r *http.Request) {
 		bson.M{"$set": upd},
 		options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After),
 	).Decode(&updated)
+	InvalidateBootstrapCache(uid)
 	cg := updated["collapsed_groups"]
 	if cg == nil {
 		cg = map[string]bool{}
