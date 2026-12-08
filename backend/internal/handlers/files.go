@@ -190,9 +190,10 @@ func fetchLinkMetadata(rawURL string) linkMeta {
 	fav := "https://www.google.com/s2/favicons?domain=" + url.QueryEscape(u.Hostname()) + "&sz=64"
 	res := linkMeta{FaviconURL: fav}
 
-	client := &http.Client{Timeout: 3500 * time.Millisecond}
+	client := &http.Client{Timeout: 4500 * time.Millisecond}
 	host := strings.ToLower(u.Hostname())
-	if strings.Contains(host, "youtube.com") || host == "youtu.be" {
+	isYT := strings.Contains(host, "youtube.com") || host == "youtu.be"
+	if isYT {
 		if vid := extractYouTubeVideoID(u); vid != "" {
 			res.ThumbnailURL = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"
 		}
@@ -213,14 +214,17 @@ func fetchLinkMetadata(rawURL string) linkMeta {
 				}
 			}
 		}
-	} else {
+	}
+
+	// For non-YouTube URLs, OR YouTube channels/playlists where oembed didn't return a thumbnail, scrape og:image
+	if !isYT || res.ThumbnailURL == "" {
 		req, _ := http.NewRequest("GET", key, nil)
-		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; RosettaWorkspace/1.0)")
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 		if resp, err := client.Do(req); err == nil {
 			defer resp.Body.Close()
 			ct := resp.Header.Get("Content-Type")
 			if resp.StatusCode == 200 && strings.Contains(ct, "text/html") {
-				b, _ := io.ReadAll(io.LimitReader(resp.Body, 48000))
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 150000))
 				html := string(b)
 				finalURL := resp.Request.URL.String()
 				if m := ogImgRe1.FindStringSubmatch(html); len(m) > 1 {
@@ -228,18 +232,22 @@ func fetchLinkMetadata(rawURL string) linkMeta {
 				} else if m := ogImgRe2.FindStringSubmatch(html); len(m) > 1 {
 					res.ThumbnailURL = resolveMaybeURL(m[1], finalURL)
 				}
-				if m := ogTitleRe1.FindStringSubmatch(html); len(m) > 1 {
-					res.Title = strings.TrimSpace(m[1])
-				} else if m := ogTitleRe2.FindStringSubmatch(html); len(m) > 1 {
-					res.Title = strings.TrimSpace(m[1])
-				}
-				if m := iconRe1.FindStringSubmatch(html); len(m) > 1 {
-					if u2 := resolveMaybeURL(m[1], finalURL); u2 != "" {
-						res.FaviconURL = u2
+				if res.Title == "" {
+					if m := ogTitleRe1.FindStringSubmatch(html); len(m) > 1 {
+						res.Title = strings.TrimSpace(m[1])
+					} else if m := ogTitleRe2.FindStringSubmatch(html); len(m) > 1 {
+						res.Title = strings.TrimSpace(m[1])
 					}
-				} else if m := iconRe2.FindStringSubmatch(html); len(m) > 1 {
-					if u2 := resolveMaybeURL(m[1], finalURL); u2 != "" {
-						res.FaviconURL = u2
+				}
+				if !isYT {
+					if m := iconRe1.FindStringSubmatch(html); len(m) > 1 {
+						if u2 := resolveMaybeURL(m[1], finalURL); u2 != "" {
+							res.FaviconURL = u2
+						}
+					} else if m := iconRe2.FindStringSubmatch(html); len(m) > 1 {
+						if u2 := resolveMaybeURL(m[1], finalURL); u2 != "" {
+							res.FaviconURL = u2
+						}
 					}
 				}
 			}
