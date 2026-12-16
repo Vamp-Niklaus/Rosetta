@@ -279,7 +279,14 @@ function FilesContent() {
 
   const openItemDirectly = (i: FileItemOut) => {
     if (i.type === "link" && i.url) {
-      window.open(formatExternalUrl(i.url), "_blank", "noopener,noreferrer");
+      const target = formatExternalUrl(i.url);
+      if (/^file:\/\//i.test(target) || /^[a-zA-Z]:[\\/]/.test(target)) {
+        navigator.clipboard?.writeText(target).catch(() => {});
+        toast.info("Browsers block direct file:// links — copied path to clipboard! Paste in a new tab.");
+        setActiveOverlayItem(i);
+        return;
+      }
+      window.open(target, "_blank", "noopener,noreferrer");
       return;
     }
     setActiveOverlayItem(i);
