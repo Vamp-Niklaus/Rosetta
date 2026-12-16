@@ -403,13 +403,9 @@ func handleCreateItem(w http.ResponseWriter, r *http.Request) {
 	thumb := b.ThumbnailURL
 	fav := b.FaviconURL
 
-	if typ == "link" && b.URL != "" {
-		norm := b.URL
-		if !strings.HasPrefix(strings.ToLower(norm), "http://") && !strings.HasPrefix(strings.ToLower(norm), "https://") {
-			norm = "https://" + norm
-		}
-		if u, err := url.Parse(norm); err == nil {
-			if fav == "" {
+	if typ == "link" && (strings.HasPrefix(strings.ToLower(b.URL), "http://") || strings.HasPrefix(strings.ToLower(b.URL), "https://")) {
+		if u, err := url.Parse(b.URL); err == nil {
+			if fav == "" && u.Hostname() != "" {
 				fav = "https://www.google.com/s2/favicons?domain=" + url.QueryEscape(u.Hostname()) + "&sz=64"
 			}
 			if vid := extractYouTubeVideoID(u); thumb == "" && vid != "" {

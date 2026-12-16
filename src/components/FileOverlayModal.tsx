@@ -55,7 +55,7 @@ export function FileOverlayModal({ item, initialEditing = false, onClose, onSave
     }
 
     try {
-      const finalUrl = isLink ? formatExternalUrl(draft.url) : draft.url;
+      const finalUrl = isLink ? draft.url.trim() : draft.url;
       await api.items.patch(draft.id, {
         title: draft.title,
         content: draft.content,

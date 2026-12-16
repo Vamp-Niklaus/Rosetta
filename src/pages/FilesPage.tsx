@@ -33,7 +33,7 @@ type MarqueeBox = { left: number; top: number; width: number; height: number };
 function extractHostname(rawUrl: string): string {
   if (!rawUrl) return "";
   try {
-    const u = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+    const u = new URL(rawUrl);
     return u.hostname.replace(/^www\./, "");
   } catch {
     return "";
@@ -43,7 +43,7 @@ function extractHostname(rawUrl: string): string {
 function extractYouTubeInfo(rawUrl: string): { videoId: string; isPlaylist: boolean; isYouTube: boolean } {
   if (!rawUrl) return { videoId: "", isPlaylist: false, isYouTube: false };
   try {
-    const u = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+    const u = new URL(rawUrl);
     const host = u.hostname.toLowerCase();
     const isYouTube = host.includes("youtube.com") || host === "youtu.be";
     if (!isYouTube) return { videoId: "", isPlaylist: false, isYouTube: false };
@@ -1287,7 +1287,7 @@ function FilesContent() {
           const rawUrl = v.url?.trim();
           if (!title || !rawUrl) return;
           setAskingLink(false);
-          const fullUrl = formatExternalUrl(rawUrl);
+          const fullUrl = rawUrl;
           const tempId = `temp-link-${Date.now()}`;
           const prev = qc.getQueryData<FileItemOut[]>(IKEY);
           qc.setQueryData<FileItemOut[]>(IKEY, (old = []) => [
