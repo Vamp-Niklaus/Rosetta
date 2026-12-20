@@ -130,6 +130,34 @@ function FilesContent() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeOverlayItem, setActiveOverlayItem] = useState<FileItemOut | null>(null);
   const [overlayEditing, setOverlayEditing] = useState(false);
+  const overlayHistoryPushedRef = useRef(false);
+
+  useEffect(() => {
+    if (!activeOverlayItem) return;
+    if (!overlayHistoryPushedRef.current) {
+      window.history.pushState({ ...(window.history.state || {}), rosettaOverlay: true }, "");
+      overlayHistoryPushedRef.current = true;
+    }
+    const onPopState = () => {
+      if (overlayHistoryPushedRef.current) {
+        overlayHistoryPushedRef.current = false;
+        setActiveOverlayItem(null);
+        setOverlayEditing(false);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [activeOverlayItem]);
+
+  const closeOverlay = () => {
+    const hadHistory = overlayHistoryPushedRef.current;
+    overlayHistoryPushedRef.current = false;
+    setActiveOverlayItem(null);
+    setOverlayEditing(false);
+    if (hadHistory) {
+      window.history.back();
+    }
+  };
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
 
@@ -1212,10 +1240,7 @@ function FilesContent() {
       <FileOverlayModal
         item={activeOverlayItem}
         initialEditing={overlayEditing}
-        onClose={() => {
-          setActiveOverlayItem(null);
-          setOverlayEditing(false);
-        }}
+        onClose={closeOverlay}
         onSaved={reload}
       />
 
