@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	stdhtml "html"
 	"io"
 	"net/http"
 	"net/url"
@@ -48,7 +49,8 @@ var (
 	iconRe2            = regexp.MustCompile(`(?i)<link[^>]+href=["']([^"']+)["'][^>]+rel=["'][^"']*icon[^"']*["']`)
 	ytPlaylistCountRe1 = regexp.MustCompile(`"numVideosText":\{"runs":\[\{"text":"([0-9,]+)"`)
 	ytPlaylistCountRe2 = regexp.MustCompile(`"videoCount":"([0-9,]+)"`)
-	ytPlaylistCountRe3 = regexp.MustCompile(`(?i)"([0-9,]+)\s+videos?"`)
+	ytPlaylistCountRe3 = regexp.MustCompile(`"stats":\[\{"runs":\[\{"text":"([0-9,]+)"`)
+	ytPlaylistCountRe4 = regexp.MustCompile(`"([0-9,]+)\s+videos"`)
 )
 
 type linkMeta struct {
@@ -59,7 +61,7 @@ type linkMeta struct {
 }
 
 func parsePlaylistVideoCount(html string) int {
-	for _, re := range []*regexp.Regexp{ytPlaylistCountRe1, ytPlaylistCountRe2, ytPlaylistCountRe3} {
+	for _, re := range []*regexp.Regexp{ytPlaylistCountRe1, ytPlaylistCountRe2, ytPlaylistCountRe3, ytPlaylistCountRe4} {
 		if m := re.FindStringSubmatch(html); len(m) > 1 {
 			numStr := strings.ReplaceAll(m[1], ",", "")
 			if n, err := strconv.Atoi(numStr); err == nil && n > 0 {
@@ -207,7 +209,7 @@ func fetchLinkMetadata(rawURL string) linkMeta {
 	fav := "https://www.google.com/s2/favicons?domain=" + url.QueryEscape(u.Hostname()) + "&sz=64"
 	res := linkMeta{FaviconURL: fav}
 
-	client := &http.Client{Timeout: 4500 * time.Millisecond}
+	client := &http.Client{Timeout: 8000 * time.Millisecond}
 	host := strings.ToLower(u.Hostname())
 	isYT := strings.Contains(host, "youtube.com") || host == "youtu.be"
 	if isYT {
@@ -240,7 +242,7 @@ func fetchLinkMetadata(rawURL string) linkMeta {
 		maxRead := int64(150000)
 		if isYT && listID != "" {
 			scrapeURL = "https://www.youtube.com/playlist?list=" + url.QueryEscape(listID)
-			maxRead = 800000
+			maxRead = 3000000 // YouTube playlist HTML with ytInitialData is ~2.2MB
 		}
 		req, _ := http.NewRequest("GET", scrapeURL, nil)
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -254,16 +256,16 @@ func fetchLinkMetadata(rawURL string) linkMeta {
 				finalURL := resp.Request.URL.String()
 				if res.ThumbnailURL == "" {
 					if m := ogImgRe1.FindStringSubmatch(html); len(m) > 1 {
-						res.ThumbnailURL = resolveMaybeURL(m[1], finalURL)
+						res.ThumbnailURL = resolveMaybeURL(stdhtml.UnescapeString(m[1]), finalURL)
 					} else if m := ogImgRe2.FindStringSubmatch(html); len(m) > 1 {
-						res.ThumbnailURL = resolveMaybeURL(m[1], finalURL)
+						res.ThumbnailURL = resolveMaybeURL(stdhtml.UnescapeString(m[1]), finalURL)
 					}
 				}
 				if res.Title == "" {
 					if m := ogTitleRe1.FindStringSubmatch(html); len(m) > 1 {
-						res.Title = strings.TrimSpace(m[1])
+						res.Title = strings.TrimSpace(stdhtml.UnescapeString(m[1]))
 					} else if m := ogTitleRe2.FindStringSubmatch(html); len(m) > 1 {
-						res.Title = strings.TrimSpace(m[1])
+						res.Title = strings.TrimSpace(stdhtml.UnescapeString(m[1]))
 					}
 				}
 				if isYT && listID != "" {
@@ -271,11 +273,11 @@ func fetchLinkMetadata(rawURL string) linkMeta {
 				}
 				if !isYT {
 					if m := iconRe1.FindStringSubmatch(html); len(m) > 1 {
-						if u2 := resolveMaybeURL(m[1], finalURL); u2 != "" {
+						if u2 := resolveMaybeURL(stdhtml.UnescapeString(m[1]), finalURL); u2 != "" {
 							res.FaviconURL = u2
 						}
 					} else if m := iconRe2.FindStringSubmatch(html); len(m) > 1 {
-						if u2 := resolveMaybeURL(m[1], finalURL); u2 != "" {
+						if u2 := resolveMaybeURL(stdhtml.UnescapeString(m[1]), finalURL); u2 != "" {
 							res.FaviconURL = u2
 						}
 					}

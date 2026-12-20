@@ -16,7 +16,7 @@ import { cn, formatExternalUrl } from "@/lib/utils";
 
 const FKEY = ["folders"];
 const IKEY = ["items"];
-const PREVIEW_CACHE_KEY = "rosetta_link_previews_v1";
+const PREVIEW_CACHE_KEY = "rosetta_link_previews_v2";
 const EMPTY_FOLDERS: FolderOut[] = [];
 const EMPTY_ITEMS: FileItemOut[] = [];
 
@@ -494,7 +494,8 @@ function FilesContent() {
     const host = extractHostname(i.url);
     const yt = extractYouTubeInfo(i.url);
     const ytThumb = yt.videoId ? `https://i.ytimg.com/vi/${yt.videoId}/hqdefault.jpg` : "";
-    const thumbnailUrl = i.thumbnail_url || cached?.thumbnail_url || ytThumb || "";
+    const rawThumb = i.thumbnail_url || cached?.thumbnail_url || ytThumb || "";
+    const thumbnailUrl = rawThumb.replace(/&amp;/g, "&");
     const faviconUrl =
       i.favicon_url ||
       cached?.favicon_url ||
