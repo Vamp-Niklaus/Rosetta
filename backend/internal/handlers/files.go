@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,14 +44,30 @@ var (
 	ogImgRe2     = regexp.MustCompile(`(?i)<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']`)
 	ogTitleRe1   = regexp.MustCompile(`(?i)<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']`)
 	ogTitleRe2   = regexp.MustCompile(`(?i)<title[^>]*>([^<]+)</title>`)
-	iconRe1      = regexp.MustCompile(`(?i)<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["']([^"']+)["']`)
-	iconRe2      = regexp.MustCompile(`(?i)<link[^>]+href=["']([^"']+)["'][^>]+rel=["'][^"']*icon[^"']*["']`)
+	iconRe1            = regexp.MustCompile(`(?i)<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["']([^"']+)["']`)
+	iconRe2            = regexp.MustCompile(`(?i)<link[^>]+href=["']([^"']+)["'][^>]+rel=["'][^"']*icon[^"']*["']`)
+	ytPlaylistCountRe1 = regexp.MustCompile(`"numVideosText":\{"runs":\[\{"text":"([0-9,]+)"`)
+	ytPlaylistCountRe2 = regexp.MustCompile(`"videoCount":"([0-9,]+)"`)
+	ytPlaylistCountRe3 = regexp.MustCompile(`(?i)"([0-9,]+)\s+videos?"`)
 )
 
 type linkMeta struct {
 	ThumbnailURL string `json:"thumbnail_url"`
 	FaviconURL   string `json:"favicon_url"`
 	Title        string `json:"title"`
+	VideoCount   int    `json:"video_count,omitempty"`
+}
+
+func parsePlaylistVideoCount(html string) int {
+	for _, re := range []*regexp.Regexp{ytPlaylistCountRe1, ytPlaylistCountRe2, ytPlaylistCountRe3} {
+		if m := re.FindStringSubmatch(html); len(m) > 1 {
+			numStr := strings.ReplaceAll(m[1], ",", "")
+			if n, err := strconv.Atoi(numStr); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 func UploadRoot() string {
@@ -216,21 +233,31 @@ func fetchLinkMetadata(rawURL string) linkMeta {
 		}
 	}
 
-	// For non-YouTube URLs, OR YouTube channels/playlists where oembed didn't return a thumbnail, scrape og:image
-	if !isYT || res.ThumbnailURL == "" {
-		req, _ := http.NewRequest("GET", key, nil)
+	// For non-YouTube URLs, OR YouTube channels/playlists where oembed didn't return a thumbnail or playlist video count
+	listID := u.Query().Get("list")
+	if !isYT || res.ThumbnailURL == "" || (isYT && listID != "") {
+		scrapeURL := key
+		maxRead := int64(150000)
+		if isYT && listID != "" {
+			scrapeURL = "https://www.youtube.com/playlist?list=" + url.QueryEscape(listID)
+			maxRead = 800000
+		}
+		req, _ := http.NewRequest("GET", scrapeURL, nil)
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 		if resp, err := client.Do(req); err == nil {
 			defer resp.Body.Close()
 			ct := resp.Header.Get("Content-Type")
 			if resp.StatusCode == 200 && strings.Contains(ct, "text/html") {
-				b, _ := io.ReadAll(io.LimitReader(resp.Body, 150000))
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, maxRead))
 				html := string(b)
 				finalURL := resp.Request.URL.String()
-				if m := ogImgRe1.FindStringSubmatch(html); len(m) > 1 {
-					res.ThumbnailURL = resolveMaybeURL(m[1], finalURL)
-				} else if m := ogImgRe2.FindStringSubmatch(html); len(m) > 1 {
-					res.ThumbnailURL = resolveMaybeURL(m[1], finalURL)
+				if res.ThumbnailURL == "" {
+					if m := ogImgRe1.FindStringSubmatch(html); len(m) > 1 {
+						res.ThumbnailURL = resolveMaybeURL(m[1], finalURL)
+					} else if m := ogImgRe2.FindStringSubmatch(html); len(m) > 1 {
+						res.ThumbnailURL = resolveMaybeURL(m[1], finalURL)
+					}
 				}
 				if res.Title == "" {
 					if m := ogTitleRe1.FindStringSubmatch(html); len(m) > 1 {
@@ -238,6 +265,9 @@ func fetchLinkMetadata(rawURL string) linkMeta {
 					} else if m := ogTitleRe2.FindStringSubmatch(html); len(m) > 1 {
 						res.Title = strings.TrimSpace(m[1])
 					}
+				}
+				if isYT && listID != "" {
+					res.VideoCount = parsePlaylistVideoCount(html)
 				}
 				if !isYT {
 					if m := iconRe1.FindStringSubmatch(html); len(m) > 1 {

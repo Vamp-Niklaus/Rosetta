@@ -20,7 +20,7 @@ const PREVIEW_CACHE_KEY = "rosetta_link_previews_v1";
 const EMPTY_FOLDERS: FolderOut[] = [];
 const EMPTY_ITEMS: FileItemOut[] = [];
 
-type LinkPreviewMeta = { thumbnail_url: string; favicon_url: string; title?: string };
+type LinkPreviewMeta = { thumbnail_url: string; favicon_url: string; title?: string; video_count?: number };
 
 type ContextMenuPayload =
   | { kind: "folder"; folder: FolderOut }
@@ -201,16 +201,14 @@ function FilesContent() {
     return map;
   }, [folders, items]);
 
-  // Fetch missing link previews (YouTube playlist thumbnails, OG images) in background
+  // Fetch missing link previews (YouTube playlist thumbnails + video counts, OG images) in background
   useEffect(() => {
-    const missing = contents.filter(
-      (it) =>
-        it.type === "link" &&
-        it.url &&
-        !it.thumbnail_url &&
-        !linkPreviews[it.url]?.thumbnail_url &&
-        !fetchedUrlsRef.current.has(it.url),
-    );
+    const missing = contents.filter((it) => {
+      if (it.type !== "link" || !it.url || fetchedUrlsRef.current.has(it.url)) return false;
+      const yt = extractYouTubeInfo(it.url);
+      if (yt.isPlaylist && linkPreviews[it.url]?.video_count === undefined) return true;
+      return !it.thumbnail_url && !linkPreviews[it.url]?.thumbnail_url;
+    });
     if (missing.length === 0) return;
 
     let cancelled = false;
@@ -501,7 +499,8 @@ function FilesContent() {
       i.favicon_url ||
       cached?.favicon_url ||
       (host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64` : "");
-    return { host, yt, thumbnailUrl, faviconUrl };
+    const videoCount = cached?.video_count ?? 0;
+    return { host, yt, thumbnailUrl, faviconUrl, videoCount };
   };
 
   const hasSelection = selectedFolderIds.length > 0 || selectedItemIds.length > 0;
@@ -830,7 +829,8 @@ function FilesContent() {
 
                   {contents.map((i) => {
                     const isSelected = selectedItemIds.includes(i.id);
-                    const { host, yt, thumbnailUrl, faviconUrl } = getVisuals(i);
+                    const { host, yt, thumbnailUrl, faviconUrl, videoCount } = getVisuals(i);
+                    const displayTitle = yt.isPlaylist && videoCount > 0 ? `${i.title} (${videoCount})` : i.title;
                     const isImageUpload = i.type === "image" && Boolean(i.url);
                     const previewImgSrc = isImageUpload ? resolveUploadSrc(i.url) : thumbnailUrl;
                     return (
@@ -937,7 +937,7 @@ function FilesContent() {
 
                         <div className="flex flex-1 items-center justify-center px-2 py-1 text-center">
                           <span className="line-clamp-2 w-full text-[11.5px] font-extrabold leading-tight text-[var(--ink)] break-words">
-                            {i.title}
+                            {displayTitle}
                           </span>
                         </div>
                       </div>
@@ -1017,7 +1017,8 @@ function FilesContent() {
                       })}
                       {contents.map((i) => {
                         const isSelected = selectedItemIds.includes(i.id);
-                        const { host, faviconUrl } = getVisuals(i);
+                        const { host, yt, faviconUrl, videoCount } = getVisuals(i);
+                        const displayTitle = yt.isPlaylist && videoCount > 0 ? `${i.title} (${videoCount})` : i.title;
                         return (
                           <tr
                             key={i.id}
@@ -1039,7 +1040,7 @@ function FilesContent() {
                                 ) : (
                                   tileIcon(i.type, "size-5 shrink-0")
                                 )}
-                                <span className="truncate">{i.title}</span>
+                                <span className="truncate">{displayTitle}</span>
                               </div>
                             </td>
                             <td className="p-2.5 text-xs font-semibold text-[var(--muted-ink)]">{itemTypeLabel(i.type)}</td>

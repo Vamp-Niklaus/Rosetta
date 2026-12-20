@@ -486,7 +486,7 @@ export const api = {
     },
     downloadUrl: (id: string) => `${apiBase()}/items/${id}/download`,
     linkPreview: (url: string) =>
-      request<{ thumbnail_url: string; favicon_url: string; title: string }>(
+      request<{ thumbnail_url: string; favicon_url: string; title: string; video_count?: number }>(
         `/items/link-preview?url=${encodeURIComponent(url)}`,
       ),
   },
