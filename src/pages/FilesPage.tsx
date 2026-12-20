@@ -144,7 +144,6 @@ function FilesContent() {
 
   const [askingFolder, setAskingFolder] = useState(false);
   const [askingLink, setAskingLink] = useState(false);
-  const [askingNote, setAskingNote] = useState(false);
   const [renamingFolder, setRenamingFolder] = useState<FolderOut | null>(null);
   const [deletingFolder, setDeletingFolder] = useState<FolderOut | null>(null);
   const [deletingItem, setDeletingItem] = useState<FileItemOut | null>(null);
@@ -280,8 +279,7 @@ function FilesContent() {
       const target = formatExternalUrl(i.url);
       if (/^file:\/\//i.test(target) || /^[a-zA-Z]:[\\/]/.test(target)) {
         navigator.clipboard?.writeText(target).catch(() => {});
-        toast.info("Browsers block direct file:// links — copied path to clipboard! Paste in a new tab.");
-        setActiveOverlayItem(i);
+        toast.info("Copied link to clipboard (browsers block opening local file:// links directly)");
         return;
       }
       window.open(target, "_blank", "noopener,noreferrer");
@@ -665,7 +663,20 @@ function FilesContent() {
                   <FolderPlus className="size-3.5" /> New folder
                 </button>
                 <button
-                  onClick={() => setAskingNote(true)}
+                  onClick={() => {
+                    setOverlayEditing(true);
+                    setActiveOverlayItem({
+                      id: "",
+                      folder_id: current,
+                      type: "note",
+                      title: "",
+                      content: "",
+                      url: "",
+                      tags: [],
+                      file_path: null,
+                      updated_at: new Date().toISOString(),
+                    });
+                  }}
                   className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border border-[var(--line-strong)] bg-[var(--sheet)] px-3 font-bold text-[var(--ink)] hover:bg-[var(--sand)]"
                 >
                   <FilePlus2 className="size-3.5" /> New note
@@ -1232,52 +1243,6 @@ function FilesContent() {
           } catch (e: any) {
             if (prev) qc.setQueryData(FKEY, prev);
             toast.error(e?.message || "Failed to create folder");
-          }
-        }}
-      />
-
-      <AskDialog
-        open={askingNote}
-        title="Create Note"
-        fields={[{ name: "title", label: "Note Title" }]}
-        onCancel={() => setAskingNote(false)}
-        onSubmit={async (v) => {
-          const title = v.title?.trim();
-          if (!title) return;
-          setAskingNote(false);
-          const tempId = `temp-note-${Date.now()}`;
-          const prev = qc.getQueryData<FileItemOut[]>(IKEY);
-          qc.setQueryData<FileItemOut[]>(IKEY, (old = []) => [
-            ...old,
-            {
-              id: tempId,
-              folder_id: current,
-              type: "note",
-              title,
-              content: "",
-              url: "",
-              tags: [],
-              file_path: null,
-              updated_at: new Date().toISOString(),
-            },
-          ]);
-          try {
-            const created = await api.items.create({
-              folder_id: current,
-              type: "note",
-              title,
-              content: "",
-              url: "",
-              tags: [],
-            });
-            qc.setQueryData<FileItemOut[]>(IKEY, (old = []) =>
-              old.map((it) => (it.id === tempId ? created : it)),
-            );
-            setActiveOverlayItem(created);
-            void reload();
-          } catch (e: any) {
-            if (prev) qc.setQueryData(IKEY, prev);
-            toast.error(e?.message || "Failed to create note");
           }
         }}
       />

@@ -7,6 +7,68 @@ import { api, BACKEND_URL as BACKEND, type FileItemOut, downloadFileItem } from 
 import { cn, formatExternalUrl } from "@/lib/utils";
 import { toast } from "sonner";
 
+type NoteViewMode = "markdown" | "original" | "links";
+const VIEW_MODE_KEY = "rosetta_note_view_mode";
+
+function getInitialViewMode(item?: FileItemOut | null): NoteViewMode {
+  if (typeof window !== "undefined") {
+    const saved = localStorage.getItem(VIEW_MODE_KEY);
+    if (saved === "markdown" || saved === "original" || saved === "links") {
+      return saved;
+    }
+  }
+  const itemExt = (item?.title?.split(".").pop() || "").toLowerCase();
+  return itemExt === "txt" ? "original" : "markdown";
+}
+
+function deriveNoteTitle(content: string): string {
+  const firstLine = content
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.length > 0);
+  if (!firstLine) return "Untitled Note";
+  const cleaned = firstLine.replace(/^#+\s*/, "").replace(/^[-*]\s+/, "").trim();
+  if (!cleaned) return "Untitled Note";
+  return cleaned.length > 60 ? `${cleaned.slice(0, 60)}…` : cleaned;
+}
+
+function renderTextWithLinks(text: string) {
+  const urlRe = /(https?:\/\/[^\s<>()]+|file:\/\/\/[^\s<>()]+)/gi;
+  const parts = text.split(urlRe);
+  return parts.map((part, idx) => {
+    if (/^https?:\/\//i.test(part)) {
+      return (
+        <a
+          key={idx}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sky-600 dark:text-sky-400 underline underline-offset-2 break-all hover:opacity-80"
+        >
+          {part}
+        </a>
+      );
+    }
+    if (/^file:\/\/\//i.test(part)) {
+      return (
+        <button
+          key={idx}
+          type="button"
+          onClick={() => {
+            navigator.clipboard?.writeText(part).catch(() => {});
+            toast.info("Copied local file:// link to clipboard");
+          }}
+          className="text-amber-600 dark:text-amber-400 underline underline-offset-2 break-all text-left hover:opacity-80"
+          title="Click to copy local file path"
+        >
+          {part}
+        </button>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 interface FileOverlayModalProps {
   item: FileItemOut | null;
   initialEditing?: boolean;
@@ -18,16 +80,22 @@ export function FileOverlayModal({ item, initialEditing = false, onClose, onSave
   const [draft, setDraft] = useState<FileItemOut | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isFullScreen, setIsFullScreen] = useState(false);
-  const [viewMode, setViewMode] = useState<"markdown" | "original">("markdown");
+  const [viewMode, setViewMode] = useState<NoteViewMode>(() => getInitialViewMode(item));
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setDraft(item);
     setIsEditing(Boolean(initialEditing));
     setIsFullScreen(false);
-    const itemExt = (item?.title?.split(".").pop() || "").toLowerCase();
-    setViewMode(itemExt === "txt" ? "original" : "markdown");
+    setViewMode(getInitialViewMode(item));
   }, [item, initialEditing]);
+
+  const changeViewMode = (mode: NoteViewMode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, mode);
+    } catch {}
+  };
 
   if (!item || !draft) return null;
 
@@ -43,6 +111,31 @@ export function FileOverlayModal({ item, initialEditing = false, onClose, onSave
 
   const handleSave = async () => {
     if (!item || !draft) return;
+
+    if (!draft.id) {
+      if (!draft.title.trim() && !draft.content.trim()) {
+        onClose();
+        return;
+      }
+      try {
+        const finalTitle = draft.title.trim() || deriveNoteTitle(draft.content);
+        const created = await api.items.create({
+          folder_id: draft.folder_id,
+          type: "note",
+          title: finalTitle,
+          content: draft.content,
+          url: "",
+          tags: draft.tags || [],
+        });
+        setDraft(created);
+        toast.success("Note created");
+        setIsEditing(false);
+        onSaved?.();
+      } catch (e: any) {
+        toast.error(e.message || "Failed to create note");
+      }
+      return;
+    }
 
     const titleChanged = draft.title.trim() !== item.title.trim();
     const contentChanged = draft.content !== item.content;
@@ -128,38 +221,32 @@ export function FileOverlayModal({ item, initialEditing = false, onClose, onSave
 
               {isMd && !isEditing && (
                 <div className="inline-flex rounded-md border border-border bg-secondary/60 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("markdown")}
-                    className={cn(
-                      "px-2.5 py-1 rounded-[5px] font-medium transition-colors",
-                      viewMode === "markdown"
-                        ? "bg-card text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    Markdown
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("original")}
-                    className={cn(
-                      "px-2.5 py-1 rounded-[5px] font-medium transition-colors",
-                      viewMode === "original"
-                        ? "bg-card text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    Original
-                  </button>
+                  {(["markdown", "original", "links"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => changeViewMode(m)}
+                      className={cn(
+                        "px-2.5 py-1 rounded-[5px] font-medium capitalize transition-colors",
+                        viewMode === m
+                          ? "bg-card text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {m === "links" ? "Link" : m}
+                    </button>
+                  ))}
                 </div>
               )}
 
               {/* Title / Renamable Input */}
               <input
                 value={draft.title}
+                placeholder="Note title (auto from first line if empty)"
                 onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                onBlur={handleSave}
+                onBlur={() => {
+                  if (draft.id) void handleSave();
+                }}
                 className="bg-transparent font-medium text-sm text-foreground border-b border-transparent hover:border-border focus:border-cyan-400 outline-none px-1 py-0.5 truncate transition-colors min-w-[150px] max-w-md"
               />
             </div>
@@ -212,6 +299,12 @@ export function FileOverlayModal({ item, initialEditing = false, onClose, onSave
                   minHeight="100%"
                   className="h-full w-full rounded-lg border border-border"
                 />
+              ) : viewMode === "links" ? (
+                <div className="max-w-4xl mx-auto p-6 bg-muted rounded-xl border border-border text-foreground">
+                  <pre className="whitespace-pre-wrap break-words font-mono text-sm leading-relaxed text-foreground">
+                    {renderTextWithLinks(draft.content || "")}
+                  </pre>
+                </div>
               ) : viewMode === "original" ? (
                 <div className="max-w-4xl mx-auto p-6 bg-muted rounded-xl border border-border text-foreground">
                   <pre className="whitespace-pre-wrap break-words font-mono text-sm leading-relaxed text-foreground">
