@@ -566,6 +566,12 @@ export const api = {
         body: JSON.stringify(data),
       }),
   },
+
+  transcribe: (audioBlob: Blob, filename = "recording.webm") => {
+    const fd = new FormData();
+    fd.append("audio", audioBlob, filename);
+    return upload<{ text: string; engine?: string }>("/transcribe", fd);
+  },
 };
 
 export async function downloadFileItem(item: FileItemOut) {

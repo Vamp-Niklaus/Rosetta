@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -662,14 +663,15 @@ func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fetchAll := func() ([]ProblemOut, []ProblemOut, []map[string]any, []map[string]any, map[string]any) {
+	fetchAll := func() ([]ProblemOut, []ProblemOut, []map[string]any, []map[string]any, map[string]any, error) {
 		var (
-			wg         sync.WaitGroup
-			problems   = []ProblemOut{}
-			trashed    = []ProblemOut{}
-			categories = []map[string]any{}
-			subtopics  = []map[string]any{}
-			uiState    = map[string]any{
+			wg          sync.WaitGroup
+			problemsErr error
+			problems    = []ProblemOut{}
+			trashed     = []ProblemOut{}
+			categories  = []map[string]any{}
+			subtopics   = []map[string]any{}
+			uiState     = map[string]any{
 				"active_mode":            "dsa",
 				"selected_category_dsa":  "",
 				"selected_category_algo": "",
@@ -687,19 +689,24 @@ func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
 				SetProjection(problemProjection)
 			cur, err := d.Collection("problems").Find(ctx, bson.M{"user_id": uid}, opts)
 			if err != nil {
+				log.Printf("[bootstrap] problems find error for %s: %v", uid, err)
+				problemsErr = err
 				return
 			}
 			defer cur.Close(ctx)
 			var docs []bson.M
-			if err := cur.All(ctx, &docs); err == nil {
-				problems = make([]ProblemOut, 0, len(docs))
-				for _, doc := range docs {
-					out := problemFromBson(doc)
-					if out.Deleted {
-						trashed = append(trashed, out)
-					} else {
-						problems = append(problems, out)
-					}
+			if err := cur.All(ctx, &docs); err != nil {
+				log.Printf("[bootstrap] problems decode error for %s: %v", uid, err)
+				problemsErr = err
+				return
+			}
+			problems = make([]ProblemOut, 0, len(docs))
+			for _, doc := range docs {
+				out := problemFromBson(doc)
+				if out.Deleted {
+					trashed = append(trashed, out)
+				} else {
+					problems = append(problems, out)
 				}
 			}
 		}()
@@ -708,6 +715,7 @@ func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
 			defer wg.Done()
 			cur, err := d.Collection("categories").Find(ctx, bson.M{"user_id": uid}, options.Find().SetBatchSize(200))
 			if err != nil {
+				log.Printf("[bootstrap] categories find error for %s: %v", uid, err)
 				return
 			}
 			defer cur.Close(ctx)
@@ -729,6 +737,7 @@ func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
 			defer wg.Done()
 			cur, err := d.Collection("subtopics").Find(ctx, bson.M{"user_id": uid}, options.Find().SetBatchSize(500))
 			if err != nil {
+				log.Printf("[bootstrap] subtopics find error for %s: %v", uid, err)
 				return
 			}
 			defer cur.Close(ctx)
@@ -763,13 +772,21 @@ func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
 		}()
 
 		wg.Wait()
-		return problems, trashed, categories, subtopics, uiState
+		return problems, trashed, categories, subtopics, uiState, problemsErr
 	}
 
-	problems, trashed, categories, subtopics, uiState := fetchAll()
+	problems, trashed, categories, subtopics, uiState, fetchErr := fetchAll()
+	if fetchErr != nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "Database temporarily slow, please retry")
+		return
+	}
 	if len(problems) == 0 && len(trashed) == 0 {
 		if n, _ := seedUserProblems(ctx, uid, false); n > 0 {
-			problems, trashed, categories, subtopics, uiState = fetchAll()
+			problems, trashed, categories, subtopics, uiState, fetchErr = fetchAll()
+			if fetchErr != nil {
+				httpx.WriteError(w, http.StatusServiceUnavailable, "Database temporarily slow, please retry")
+				return
+			}
 		}
 	}
 
@@ -785,12 +802,14 @@ func handleProblemsBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bootstrapMu.Lock()
-	if len(bootstrapCache) >= 200 {
-		bootstrapCache = make(map[string][]byte)
+	if len(problems) > 0 || len(trashed) > 0 || len(categories) > 0 {
+		bootstrapMu.Lock()
+		if len(bootstrapCache) >= 200 {
+			bootstrapCache = make(map[string][]byte)
+		}
+		bootstrapCache[uid] = raw
+		bootstrapMu.Unlock()
 	}
-	bootstrapCache[uid] = raw
-	bootstrapMu.Unlock()
 
 	if len(problems) > 0 || len(trashed) > 0 {
 		rawCopy := raw

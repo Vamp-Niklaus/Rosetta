@@ -37,6 +37,7 @@ func main() {
 	handlers.RegisterEventRoutes(mux)
 	handlers.RegisterSettingsRoutes(mux)
 	handlers.RegisterChatRoutes(mux)
+	handlers.RegisterTranscribeRoutes(mux)
 
 	uploadDir := handlers.UploadRoot()
 	mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(uploadDir))))

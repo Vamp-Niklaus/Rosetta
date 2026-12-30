@@ -61,7 +61,10 @@ function readSheetCache(): SheetBootstrapData | undefined {
   if (typeof window === "undefined") return undefined;
   try {
     const raw = localStorage.getItem(SHEET_CACHE_KEY);
-    return raw ? (JSON.parse(raw) as SheetBootstrapData) : undefined;
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as SheetBootstrapData;
+    if (!parsed || (!parsed.problems?.length && !parsed.categories?.length)) return undefined;
+    return parsed;
   } catch {
     return undefined;
   }
@@ -121,7 +124,7 @@ const emptyProblem = (category: string, subtopic: string): Problem => ({
 
 export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
   const qc = useQueryClient();
-  const { data: bootstrap, isPending } = useQuery<SheetBootstrapData>({
+  const { data: bootstrap, isPending, isFetching } = useQuery<SheetBootstrapData>({
     queryKey: BOOTSTRAP_KEY,
     queryFn: async () => {
       const b = await api.problems.bootstrap();
@@ -132,14 +135,17 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
         subtopics: b.subtopics.map((s) => ({ id: s.id, categoryId: s.category_id, name: s.name })),
         uiState: b.ui_state,
       };
-      try {
-        localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify(parsed));
-      } catch {}
+      if (parsed.problems.length > 0 || parsed.categories.length > 0) {
+        try {
+          localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify(parsed));
+        } catch {}
+      }
       return parsed;
     },
     initialData: readSheetCache,
     initialDataUpdatedAt: 0,
     staleTime: 1000 * 60 * 15,
+    retry: 2,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
   });
@@ -652,7 +658,7 @@ export function SheetView({ mode }: { mode: "dsa" | "algo" }) {
               </div>
             </div>
 
-            {isPending && rawProblems.length === 0 ? (
+            {(isPending || isFetching) && rawProblems.length === 0 ? (
               <div className="mt-8 text-center p-12 border border-dashed border-[var(--line-strong)] rounded-lg bg-[var(--sheet)]">
                 <p className="text-sm font-semibold text-[var(--muted-ink)]">Loading your sheet…</p>
               </div>

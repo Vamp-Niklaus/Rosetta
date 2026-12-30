@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Cake, Check, ChevronLeft, ChevronRight, Flame, Landmark, Loader2, Sparkles } from "lucide-react";
+import { Cake, Check, ChevronLeft, ChevronRight, Flame, Landmark, Loader2, Mic, Sparkles, Square } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { CodeEditor } from "@/components/CodeEditor";
 import { api, getToken, type AnnualEventOut } from "@/lib/api";
@@ -88,6 +89,13 @@ function JournalContent() {
   const [selected, setSelected] = useState(today);
   const [cursor, setCursor] = useState(() => new Date());
   const [saveStatus, setSaveStatus] = useState<"idle" | "waiting" | "saving" | "saved">("idle");
+  const [speechLang, setSpeechLang] = useState("hi-IN");
+  const [listeningLive, setListeningLive] = useState(false);
+  const [recordingWhisper, setRecordingWhisper] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const recognitionRef = useRef<any>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   const byDate = useMemo(() => new Map(rawEntries.map((e) => [e.date, e])), [rawEntries]);
 
@@ -385,7 +393,131 @@ function JournalContent() {
             />
           </div>
 
-          <div className="mt-3 flex justify-end">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={speechLang}
+                onChange={(e) => setSpeechLang(e.target.value)}
+                className="h-8 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2 text-[11px] font-semibold outline-none focus:border-[var(--ink)]"
+                title="Live dictation language"
+              >
+                <option value="hi-IN">Hinglish / Hindi (Live)</option>
+                <option value="en-IN">English (IN)</option>
+                <option value="en-US">English (US)</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  if (listeningLive) {
+                    recognitionRef.current?.stop();
+                    setListeningLive(false);
+                    return;
+                  }
+                  const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+                  if (!SR) {
+                    toast.error("Live dictation not supported in this browser — use Whisper instead");
+                    return;
+                  }
+                  const rec = new SR();
+                  rec.lang = speechLang;
+                  rec.continuous = true;
+                  rec.interimResults = false;
+                  rec.onresult = (event: any) => {
+                    let added = "";
+                    for (let i = event.resultIndex; i < event.results.length; i++) {
+                      if (event.results[i].isFinal) {
+                        added += `${event.results[i][0].transcript} `;
+                      }
+                    }
+                    if (added.trim()) {
+                      const prev = entryRef.current;
+                      const sep = prev.content && !prev.content.endsWith(" ") && !prev.content.endsWith("\n") ? " " : "";
+                      updateEntry({ ...prev, content: `${prev.content}${sep}${added.trim()}` });
+                    }
+                  };
+                  rec.onerror = (e: any) => {
+                    toast.error(`Mic error: ${e?.error || "unavailable"}`);
+                    setListeningLive(false);
+                  };
+                  rec.onend = () => setListeningLive(false);
+                  recognitionRef.current = rec;
+                  rec.start();
+                  setListeningLive(true);
+                }}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 text-[11px] font-bold transition-colors",
+                  listeningLive
+                    ? "border-red-500 bg-red-500/15 text-red-600 dark:text-red-400"
+                    : "border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--ink)] hover:border-[var(--ink)]",
+                )}
+              >
+                {listeningLive ? <><Square className="size-3 fill-current" /> Stop Live</> : <><Mic className="size-3.5" /> Dictate</>}
+              </button>
+              <button
+                type="button"
+                disabled={transcribing}
+                onClick={async () => {
+                  if (recordingWhisper) {
+                    mediaRecorderRef.current?.stop();
+                    setRecordingWhisper(false);
+                    return;
+                  }
+                  if (!navigator.mediaDevices?.getUserMedia) {
+                    toast.error("Microphone access unavailable");
+                    return;
+                  }
+                  try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    const mr = new MediaRecorder(stream);
+                    audioChunksRef.current = [];
+                    mr.ondataavailable = (e) => {
+                      if (e.data.size > 0) audioChunksRef.current.push(e.data);
+                    };
+                    mr.onstop = async () => {
+                      stream.getTracks().forEach((t) => t.stop());
+                      const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || "audio/webm" });
+                      if (blob.size < 200) return;
+                      setTranscribing(true);
+                      try {
+                        const res = await api.transcribe(blob, "journal.webm");
+                        if (res.text?.trim()) {
+                          const prev = entryRef.current;
+                          const sep = prev.content && !prev.content.endsWith(" ") && !prev.content.endsWith("\n") ? " " : "";
+                          updateEntry({ ...prev, content: `${prev.content}${sep}${res.text.trim()}` });
+                          toast.success(`Transcribed (${res.engine || "whisper"})`);
+                        } else {
+                          toast.info("No speech detected");
+                        }
+                      } catch (err: any) {
+                        toast.error(err?.message || "Transcription failed");
+                      } finally {
+                        setTranscribing(false);
+                      }
+                    };
+                    mediaRecorderRef.current = mr;
+                    mr.start();
+                    setRecordingWhisper(true);
+                  } catch (err: any) {
+                    toast.error(err?.message || "Microphone permission denied");
+                  }
+                }}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 text-[11px] font-bold transition-colors disabled:opacity-50",
+                  recordingWhisper
+                    ? "border-red-500 bg-red-500/15 text-red-600 dark:text-red-400"
+                    : "border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--ink)] hover:border-[var(--ink)]",
+                )}
+                title="Record and transcribe Hinglish with Whisper (WHISPER_URL or GROQ_API_KEY)"
+              >
+                {transcribing ? (
+                  <><Loader2 className="size-3 animate-spin" /> Transcribing…</>
+                ) : recordingWhisper ? (
+                  <><Square className="size-3 fill-current" /> Stop &amp; Transcribe</>
+                ) : (
+                  <><Mic className="size-3.5" /> Whisper Hinglish</>
+                )}
+              </button>
+            </div>
             <button onClick={() => flushSave()} className="btn-pop rounded-[9px] bg-[var(--green)] px-4 py-2 text-xs font-bold">
               Save entry
             </button>
