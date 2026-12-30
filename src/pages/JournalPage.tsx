@@ -89,13 +89,17 @@ function JournalContent() {
   const [selected, setSelected] = useState(today);
   const [cursor, setCursor] = useState(() => new Date());
   const [saveStatus, setSaveStatus] = useState<"idle" | "waiting" | "saving" | "saved">("idle");
-  const [speechLang, setSpeechLang] = useState("hi-IN");
-  const [listeningLive, setListeningLive] = useState(false);
-  const [recordingWhisper, setRecordingWhisper] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
+  const [listeningHindi, setListeningHindi] = useState(false);
+  const [interimText, setInterimText] = useState("");
+  const [recordingHinglish, setRecordingHinglish] = useState(false);
+  const [inFlightChunks, setInFlightChunks] = useState(0);
   const recognitionRef = useRef<any>(null);
+  const hindiActiveRef = useRef(false);
+  const hinglishActiveRef = useRef(false);
+  const hinglishStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const segmentTimerRef = useRef<number | null>(null);
+  const transcribeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const byDate = useMemo(() => new Map(rawEntries.map((e) => [e.date, e])), [rawEntries]);
 
@@ -190,6 +194,175 @@ function JournalContent() {
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      hindiActiveRef.current = false;
+      hinglishActiveRef.current = false;
+      if (segmentTimerRef.current) window.clearTimeout(segmentTimerRef.current);
+      try { recognitionRef.current?.stop(); } catch {}
+      try {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+          mediaRecorderRef.current.stop();
+        }
+      } catch {}
+      hinglishStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const appendTranscript = (raw: string) => {
+    const clean = raw.trim();
+    if (!clean) return;
+    const prev = entryRef.current;
+    const sep = prev.content && !prev.content.endsWith(" ") && !prev.content.endsWith("\n") ? " " : "";
+    updateEntry({ ...prev, content: `${prev.content}${sep}${clean}` });
+  };
+
+  const toggleHindiLive = () => {
+    if (listeningHindi) {
+      hindiActiveRef.current = false;
+      try { recognitionRef.current?.stop(); } catch {}
+      setListeningHindi(false);
+      setInterimText("");
+      return;
+    }
+    if (recordingHinglish) {
+      stopHinglish();
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      toast.error("Live Hindi dictation is not supported in this browser — try Hinglish");
+      return;
+    }
+    const rec = new SR();
+    rec.lang = "hi-IN";
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = (event: any) => {
+      let interim = "";
+      let finalText = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const res = event.results[i];
+        const txt = res[0]?.transcript || "";
+        if (res.isFinal) finalText += `${txt} `;
+        else interim += txt;
+      }
+      if (finalText.trim()) {
+        appendTranscript(finalText);
+      }
+      setInterimText(interim.trim());
+    };
+    rec.onerror = (e: any) => {
+      if (e?.error === "no-speech" && hindiActiveRef.current) return;
+      toast.error(`Mic error: ${e?.error || "unavailable"}`);
+      hindiActiveRef.current = false;
+      setListeningHindi(false);
+      setInterimText("");
+    };
+    rec.onend = () => {
+      if (hindiActiveRef.current) {
+        // Keep continuous dictation alive across browser auto-pauses
+        try { rec.start(); return; } catch {}
+      }
+      setListeningHindi(false);
+      setInterimText("");
+    };
+    recognitionRef.current = rec;
+    hindiActiveRef.current = true;
+    setInterimText("");
+    try {
+      rec.start();
+      setListeningHindi(true);
+    } catch {
+      hindiActiveRef.current = false;
+      toast.error("Could not start microphone");
+    }
+  };
+
+  const enqueueHinglishBlob = (blob: Blob) => {
+    if (blob.size < 1200) return;
+    setInFlightChunks((c) => c + 1);
+    transcribeQueueRef.current = transcribeQueueRef.current
+      .then(async () => {
+        try {
+          const res = await api.transcribe(blob, "chunk.webm");
+          if (res.text?.trim()) appendTranscript(res.text);
+        } catch (err: any) {
+          toast.error(err?.message || "Transcription failed");
+        } finally {
+          setInFlightChunks((c) => Math.max(0, c - 1));
+        }
+      });
+  };
+
+  const startHinglishSegment = () => {
+    const stream = hinglishStreamRef.current;
+    if (!stream || !hinglishActiveRef.current) return;
+    const chunks: Blob[] = [];
+    const mr = new MediaRecorder(stream);
+    mediaRecorderRef.current = mr;
+    mr.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+    mr.onstop = () => {
+      const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+      enqueueHinglishBlob(blob);
+      if (hinglishActiveRef.current) {
+        // Start next standalone segment immediately (valid WebM header every time!)
+        startHinglishSegment();
+      } else {
+        hinglishStreamRef.current?.getTracks().forEach((t) => t.stop());
+        hinglishStreamRef.current = null;
+      }
+    };
+    mr.start();
+    // Flush every 4s so text streams into the journal while you keep talking
+    segmentTimerRef.current = window.setTimeout(() => {
+      if (mr.state !== "inactive") mr.stop();
+    }, 4000);
+  };
+
+  const stopHinglish = () => {
+    hinglishActiveRef.current = false;
+    setRecordingHinglish(false);
+    if (segmentTimerRef.current) {
+      window.clearTimeout(segmentTimerRef.current);
+      segmentTimerRef.current = null;
+    }
+    const mr = mediaRecorderRef.current;
+    if (mr && mr.state !== "inactive") {
+      mr.stop();
+    } else {
+      hinglishStreamRef.current?.getTracks().forEach((t) => t.stop());
+      hinglishStreamRef.current = null;
+    }
+  };
+
+  const toggleHinglish = async () => {
+    if (recordingHinglish) {
+      stopHinglish();
+      return;
+    }
+    if (listeningHindi) {
+      hindiActiveRef.current = false;
+      try { recognitionRef.current?.stop(); } catch {}
+      setListeningHindi(false);
+      setInterimText("");
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error("Microphone access unavailable");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      hinglishStreamRef.current = stream;
+      hinglishActiveRef.current = true;
+      setRecordingHinglish(true);
+      startHinglishSegment();
+    } catch (err: any) {
+      toast.error(err?.message || "Microphone permission denied");
+    }
+  };
+
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
   const firstDay = new Date(year, month, 1).getDay();
@@ -219,9 +392,9 @@ function JournalContent() {
         </div>
       </div>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-[340px_1fr]">
+      <div className="mt-5 grid gap-4 md:grid-cols-[296px_1fr] lg:grid-cols-[330px_1fr]">
         <div className="space-y-4">
-        <section className="paper-card p-4 h-fit">
+        <section className="paper-card p-3.5 sm:p-4 h-fit">
           <div className="flex items-center justify-between">
             <button
               onClick={() => setCursor(new Date(year, month - 1, 1))}
@@ -259,7 +432,7 @@ function JournalContent() {
                     setSelected(date);
                   }}
                   className={cn(
-                    "relative aspect-square rounded-[8px] text-xs font-semibold transition-all tabular-nums",
+                    "relative h-9 sm:h-10 rounded-[8px] text-xs font-semibold transition-all tabular-nums flex items-center justify-center",
                     selected === date
                       ? "btn-pop bg-[var(--green)] font-extrabold"
                       : "hover:bg-[var(--paper-2)]",
@@ -393,129 +566,64 @@ function JournalContent() {
             />
           </div>
 
+          {(listeningHindi || recordingHinglish || inFlightChunks > 0) && (
+            <div className="mt-2.5 flex items-center gap-2 rounded-[9px] border border-[var(--line-strong)] bg-[var(--paper-2)] px-3 py-2 text-xs">
+              {inFlightChunks > 0 ? (
+                <>
+                  <Loader2 className="size-3.5 shrink-0 animate-spin text-[var(--accent-ink)]" />
+                  <span className="text-shimmer font-semibold">
+                    {recordingHinglish ? "Listening & transcribing…" : "Finishing transcription…"}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-end gap-[2px] text-red-500 shrink-0" aria-hidden="true">
+                    <span className="eq-bar" />
+                    <span className="eq-bar" />
+                    <span className="eq-bar" />
+                  </span>
+                  {listeningHindi && interimText ? (
+                    <span className="text-[var(--ink)] font-medium truncate">
+                      {interimText}
+                      <span className="ml-0.5 inline-block h-3.5 w-[2px] align-middle bg-[var(--ink)] animate-pulse" />
+                    </span>
+                  ) : (
+                    <span className="text-shimmer font-semibold">
+                      {listeningHindi ? "सुन रहे हैं… speak in Hindi" : "Listening… text appears as you speak"}
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <select
-                value={speechLang}
-                onChange={(e) => setSpeechLang(e.target.value)}
-                className="h-8 rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2 text-[11px] font-semibold outline-none focus:border-[var(--ink)]"
-                title="Live dictation language"
-              >
-                <option value="hi-IN">Hinglish / Hindi (Live)</option>
-                <option value="en-IN">English (IN)</option>
-                <option value="en-US">English (US)</option>
-              </select>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (listeningLive) {
-                    recognitionRef.current?.stop();
-                    setListeningLive(false);
-                    return;
-                  }
-                  const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-                  if (!SR) {
-                    toast.error("Live dictation not supported in this browser — use Whisper instead");
-                    return;
-                  }
-                  const rec = new SR();
-                  rec.lang = speechLang;
-                  rec.continuous = true;
-                  rec.interimResults = false;
-                  rec.onresult = (event: any) => {
-                    let added = "";
-                    for (let i = event.resultIndex; i < event.results.length; i++) {
-                      if (event.results[i].isFinal) {
-                        added += `${event.results[i][0].transcript} `;
-                      }
-                    }
-                    if (added.trim()) {
-                      const prev = entryRef.current;
-                      const sep = prev.content && !prev.content.endsWith(" ") && !prev.content.endsWith("\n") ? " " : "";
-                      updateEntry({ ...prev, content: `${prev.content}${sep}${added.trim()}` });
-                    }
-                  };
-                  rec.onerror = (e: any) => {
-                    toast.error(`Mic error: ${e?.error || "unavailable"}`);
-                    setListeningLive(false);
-                  };
-                  rec.onend = () => setListeningLive(false);
-                  recognitionRef.current = rec;
-                  rec.start();
-                  setListeningLive(true);
-                }}
+                onClick={toggleHindiLive}
                 className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 text-[11px] font-bold transition-colors",
-                  listeningLive
+                  "inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-3 text-[11px] font-bold transition-colors",
+                  listeningHindi
                     ? "border-red-500 bg-red-500/15 text-red-600 dark:text-red-400"
                     : "border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--ink)] hover:border-[var(--ink)]",
                 )}
+                title="Live Hindi dictation (Devanagari script)"
               >
-                {listeningLive ? <><Square className="size-3 fill-current" /> Stop Live</> : <><Mic className="size-3.5" /> Dictate</>}
+                {listeningHindi ? <><Square className="size-3 fill-current" /> Stop</> : <><Mic className="size-3.5" /> हिन्दी</>}
               </button>
               <button
                 type="button"
-                disabled={transcribing}
-                onClick={async () => {
-                  if (recordingWhisper) {
-                    mediaRecorderRef.current?.stop();
-                    setRecordingWhisper(false);
-                    return;
-                  }
-                  if (!navigator.mediaDevices?.getUserMedia) {
-                    toast.error("Microphone access unavailable");
-                    return;
-                  }
-                  try {
-                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                    const mr = new MediaRecorder(stream);
-                    audioChunksRef.current = [];
-                    mr.ondataavailable = (e) => {
-                      if (e.data.size > 0) audioChunksRef.current.push(e.data);
-                    };
-                    mr.onstop = async () => {
-                      stream.getTracks().forEach((t) => t.stop());
-                      const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || "audio/webm" });
-                      if (blob.size < 200) return;
-                      setTranscribing(true);
-                      try {
-                        const res = await api.transcribe(blob, "journal.webm");
-                        if (res.text?.trim()) {
-                          const prev = entryRef.current;
-                          const sep = prev.content && !prev.content.endsWith(" ") && !prev.content.endsWith("\n") ? " " : "";
-                          updateEntry({ ...prev, content: `${prev.content}${sep}${res.text.trim()}` });
-                          toast.success(`Transcribed (${res.engine || "whisper"})`);
-                        } else {
-                          toast.info("No speech detected");
-                        }
-                      } catch (err: any) {
-                        toast.error(err?.message || "Transcription failed");
-                      } finally {
-                        setTranscribing(false);
-                      }
-                    };
-                    mediaRecorderRef.current = mr;
-                    mr.start();
-                    setRecordingWhisper(true);
-                  } catch (err: any) {
-                    toast.error(err?.message || "Microphone permission denied");
-                  }
-                }}
+                onClick={toggleHinglish}
                 className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 text-[11px] font-bold transition-colors disabled:opacity-50",
-                  recordingWhisper
+                  "inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-3 text-[11px] font-bold transition-colors",
+                  recordingHinglish
                     ? "border-red-500 bg-red-500/15 text-red-600 dark:text-red-400"
                     : "border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--ink)] hover:border-[var(--ink)]",
                 )}
-                title="Record and transcribe Hinglish with Whisper (WHISPER_URL or GROQ_API_KEY)"
+                title="Real-time Hinglish speech-to-text (Roman script)"
               >
-                {transcribing ? (
-                  <><Loader2 className="size-3 animate-spin" /> Transcribing…</>
-                ) : recordingWhisper ? (
-                  <><Square className="size-3 fill-current" /> Stop &amp; Transcribe</>
-                ) : (
-                  <><Mic className="size-3.5" /> Whisper Hinglish</>
-                )}
+                {recordingHinglish ? <><Square className="size-3 fill-current" /> Stop</> : <><Mic className="size-3.5" /> Hinglish</>}
               </button>
             </div>
             <button onClick={() => flushSave()} className="btn-pop rounded-[9px] bg-[var(--green)] px-4 py-2 text-xs font-bold">

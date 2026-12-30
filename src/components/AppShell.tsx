@@ -127,38 +127,41 @@ export function AppShell({
     <div className="min-h-screen flex flex-col bg-[var(--paper)] text-[var(--ink)]">
       {/* Topbar (54px sticky, inspired by designed-to-scale.vercel.app) */}
       <header className="sticky top-0 z-30 border-b border-[var(--line-strong)] bg-[var(--paper)]/95 backdrop-blur">
-        <div className="mx-auto flex h-[54px] max-w-[1600px] items-center gap-2.5 px-3 sm:px-4">
-          {/* Mobile sidebar / nav button */}
-          {hasSidebar && onToggleMobileDrawer ? (
+        <div className="mx-auto flex h-[54px] max-w-[1600px] items-center gap-2 px-3 sm:px-4">
+          {/* Mobile/tablet sidebar toggle (when page has a sidebar) */}
+          {hasSidebar && onToggleMobileDrawer && (
             <button
               onClick={onToggleMobileDrawer}
-              className="lg:hidden grid size-8 place-items-center rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--ink)]"
+              className="lg:hidden grid size-8 shrink-0 place-items-center rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--ink)]"
               title="Toggle sidebar"
+              aria-label="Toggle sidebar"
             >
               <Menu className="size-4" />
             </button>
-          ) : (
-            <button
-              onClick={() => setMobileNavOpen((v) => !v)}
-              className="md:hidden grid size-8 place-items-center rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--ink)]"
-              title="Menu"
-            >
-              {mobileNavOpen ? <X className="size-4" /> : <Menu className="size-4" />}
-            </button>
           )}
+
+          {/* Mobile/tablet navigation menu button — shown whenever desktop pills are collapsed */}
+          <button
+            onClick={() => setMobileNavOpen((v) => !v)}
+            className="lg:hidden grid size-8 shrink-0 place-items-center rounded-[8px] border border-[var(--line-strong)] bg-[var(--elevated)] text-[var(--ink)]"
+            title="Navigation menu"
+            aria-label="Navigation menu"
+          >
+            {mobileNavOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+          </button>
 
           {/* Brand */}
           <Link to="/" className="flex items-center gap-2 pr-1 shrink-0">
             <span className="grid size-8 place-items-center rounded-[8px] border-[1.5px] border-[var(--ink)] bg-[var(--sand)] text-[var(--ink)] shadow-[1.5px_2px_0_var(--drop)]">
               <CrateIcon className="size-[18px]" />
             </span>
-            <span className="text-[17px] font-extrabold tracking-tight text-[var(--ink)]">
+            <span className="text-[16px] sm:text-[17px] font-extrabold tracking-tight text-[var(--ink)]">
               Punk<span className="highlighter">DB</span>
             </span>
           </Link>
 
-          {/* Center Nav Pills */}
-          <nav className="hidden md:flex flex-1 items-center gap-1.5 overflow-x-auto py-1">
+          {/* Center Nav Pills — shown from lg: (1024px+) where all 6 fit cleanly with zero scrollbar */}
+          <nav className="hidden lg:flex flex-1 items-center gap-1 xl:gap-1.5 py-1 min-w-0">
             {TABS.map((t) => {
               const active = pathname === t.to;
               return (
@@ -166,30 +169,30 @@ export function AppShell({
                   key={t.to}
                   to={t.to}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-[9px] px-3 py-1 text-[12.5px] font-semibold whitespace-nowrap transition-all",
+                    "inline-flex items-center gap-1.5 rounded-[9px] px-2.5 xl:px-3 py-1 text-[12px] xl:text-[12.5px] font-semibold whitespace-nowrap transition-all shrink-0",
                     active
                       ? "btn-pop bg-[var(--green)] text-[var(--ink)] font-bold"
                       : "border border-transparent text-[var(--ink-2)] hover:border-[var(--line-strong)] hover:bg-[var(--elevated)]",
                   )}
                 >
-                  <t.icon className="size-3.5" />
+                  <t.icon className="size-3.5 shrink-0" />
                   {t.label}
                 </Link>
               );
             })}
           </nav>
 
-          <div className="flex-1 md:hidden" />
+          <div className="flex-1 lg:hidden" />
 
           {/* Right Controls: Search + Theme + Settings + Auth */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={() => setSearchOpen(true)}
-              className="flex h-8 items-center gap-2 rounded-[9px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2.5 lg:w-52 text-xs text-[var(--muted-ink)] hover:border-[var(--ink)] transition-colors"
+              className="flex h-8 items-center gap-2 rounded-[9px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2 sm:px-2.5 xl:w-48 text-xs text-[var(--muted-ink)] hover:border-[var(--ink)] transition-colors"
               title="Search (Ctrl+K)"
             >
               <Search className="size-3.5 shrink-0" />
-              <span className="hidden lg:inline flex-1 text-left truncate">Search…</span>
+              <span className="hidden xl:inline flex-1 text-left truncate">Search…</span>
               <kbd className="hidden sm:inline rounded border border-[var(--line-strong)] bg-[var(--paper)] px-1.5 py-0.5 text-[10px] font-bold">
                 Ctrl K
               </kbd>
@@ -220,15 +223,15 @@ export function AppShell({
               <div className="relative">
                 <button
                   onClick={() => setMenuOpen((o) => !o)}
-                  className="flex h-8 items-center gap-1.5 rounded-[9px] border border-[var(--line-strong)] bg-[var(--elevated)] px-2 text-xs font-semibold hover:border-[var(--ink)]"
+                  className="flex h-8 items-center gap-1.5 rounded-[9px] border border-[var(--line-strong)] bg-[var(--elevated)] px-1.5 sm:px-2 text-xs font-semibold hover:border-[var(--ink)]"
                 >
                   <span className="grid size-5 place-items-center rounded-full border border-[var(--ink)] bg-[var(--violet)] text-[10px] font-extrabold">
                     {avatar}
                   </span>
-                  <span className="hidden lg:inline max-w-[110px] truncate text-[var(--ink-2)]">
+                  <span className="hidden xl:inline max-w-[110px] truncate text-[var(--ink-2)]">
                     {userEmail ?? "Account"}
                   </span>
-                  <ChevronDown className="size-3 text-[var(--muted-ink)]" />
+                  <ChevronDown className="hidden sm:block size-3 text-[var(--muted-ink)]" />
                 </button>
 
                 {menuOpen && (
@@ -270,9 +273,9 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Mobile navigation strip */}
+        {/* Mobile & tablet navigation drawer */}
         {mobileNavOpen && (
-          <div className="md:hidden border-t border-[var(--line)] bg-[var(--paper-2)] px-3 py-2 grid grid-cols-2 gap-1.5">
+          <div className="lg:hidden border-t border-[var(--line)] bg-[var(--paper-2)] px-3 py-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
             {TABS.map((t) => {
               const active = pathname === t.to;
               return (
@@ -285,8 +288,8 @@ export function AppShell({
                     active ? "btn-pop bg-[var(--green)] font-bold" : "border border-[var(--line-strong)] bg-[var(--elevated)]",
                   )}
                 >
-                  <t.icon className="size-3.5" />
-                  {t.label}
+                  <t.icon className="size-3.5 shrink-0" />
+                  <span className="truncate">{t.label}</span>
                 </Link>
               );
             })}
@@ -324,7 +327,7 @@ export function AppShell({
       ) : fullBleed ? (
         <div className="flex-1 flex flex-col min-h-0">{children}</div>
       ) : (
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6">{children}</main>
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-3 py-4 sm:px-4 sm:py-6">{children}</main>
       )}
 
       <CommandPalette
